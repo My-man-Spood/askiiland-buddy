@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      2.14.0
+// @version      2.15.0
 // @description  XP/hour and time to next level, right-click menus, and tabs with toasts on small screens
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -18,15 +18,13 @@
 // ===== Stack caps: EDIT HERE when the game changes them =====
 
 // The game doesn't send these, they come from its patch notes (v0.2.2).
-// First match wins. Match by name, or by the game's item tag. cap: null means never full.
+// First match wins. Match by name, or by the game's item tag, for example:
+//   { tag: 'armor', cap: 5 },    cap: null means never full
 const STACK_CAPS = [
   { name: /^blank glyph$/i, cap: 50 },
   { name: /\bglyph\b/i, cap: 100 }, // infused glyphs
-  { tag: 'weapon', cap: null }, // unknown for gear
-  { tag: 'armor', cap: null },
-  { tag: 'tool', cap: null },
 ];
-const DEFAULT_STACK_CAP = 10;
+const DEFAULT_STACK_CAP = 10; // everything else, gear included
 
 function stackCap(name) {
   const tags = itemTags(name) ?? [];
@@ -38,6 +36,21 @@ function stackCap(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '2.15.0',
+    date: '2026-12-24',
+    title: 'Quick Actions, Buff Reminders & Teleports',
+    changes: [
+      'Quick actions bar at the bottom of the screen, on every tab: stop, gather any node in the room, and move with a d-pad.',
+      'The bar also has a button for each usable item in your bag, and the market, bank and stall buttons in the plaza.',
+      'Whetstone reminder: with 30 seconds left on the buff, the screen flashes cyan and a notification lets you renew it with one click.',
+      'Teleporting with a scroll of recall or waypoint plays a purple swirl and shows the name of the place.',
+      'The gold event notification fills up to show how long you have left to grab it.',
+      'Setting out on a trip also shows a travel notification that fills up.',
+      'With the inventory collapsed, a count only turns yellow when every stack is full and your bag has no free slot.',
+      'Fixed: full stacks of armor, weapons and tools now turn yellow too.',
+    ],
+  },
   {
     version: '2.14.0',
     date: '2026-12-24',
@@ -107,6 +120,23 @@ function itemTags(name) {
   return state?.player?.inventory?.find((it) => it.name === name)?.tags;
 }
 
+// Items with one of these tags can be used. buff: whetstones, lures
+const USE_TAGS = ['scroll', 'buff'];
+
+// [tag, color, name to go by if the tags can't be read, glow]. First match wins.
+const ITEM_COLORS = [
+  ['scroll', '#d0a2f7', /\bscroll\b/i],          // purple
+  ['buff', '#5fe3f0', /\b(whetstone|lure)\b/i],  // cyan
+  ['glyph', '#fff', /\bglyph\b/i, '0 0 1px silver'], // white with a silver glow
+];
+function paintItem(el, name) {
+  const tags = itemTags(name);
+  const match = ITEM_COLORS.find(([tag, , re]) => (tags ? tags.includes(tag) : re.test(name)));
+  if (!match) return;
+  el.style.color = match[1];
+  el.style.textShadow = match[3] ?? '';
+}
+
 // Name and stack size of an inventory row. The size is remembered on the row, as
 // collapsing replaces the number shown.
 function readInvRow(row) {
@@ -127,6 +157,18 @@ const buddySettings = {
   },
 };
 
+// ===== Whole screen flash with a quick fade =====
+
+function screenFlash(color) {
+  const FADE_MS = 350;
+  const el = document.createElement('div');
+  el.className = 'buddy-flash';
+  el.style.cssText = `position:fixed;inset:0;z-index:100000;background:${color};pointer-events:none;`;
+  document.body.append(el);
+  el.animate({ opacity: [1, 0] }, { duration: FADE_MS, easing: 'ease-out', fill: 'forwards' });
+  setTimeout(() => el.remove(), FADE_MS);
+}
+
 // ===== Notifications: rise in at the bottom, rise and fade away =====
 
 const buddyToasts = (function toasts() {
@@ -141,11 +183,11 @@ const buddyToasts = (function toasts() {
   const style = document.createElement('style');
   style.textContent = `
     /* Above the game's windows (50) and the command bar. Only the toasts take clicks. */
-    #buddy-toasts { position: fixed; left: 0; right: 0; bottom: 82px; z-index: 60; display: flex;
+    #buddy-toasts { position: fixed; left: 0; right: 0; bottom: calc(82px + var(--buddy-bar, 0px)); z-index: 60; display: flex;
       flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
     @media (max-width: 980px) {
-      #buddy-toasts { bottom: 68px; } /* above the tab bar */
-      #app[data-tab="terminal"] #buddy-toasts { bottom: 122px; }
+      #buddy-toasts { bottom: calc(68px + var(--buddy-bar, 0px)); } /* above the tab bar */
+      #app[data-tab="terminal"] #buddy-toasts { bottom: calc(122px + var(--buddy-bar, 0px)); }
     }
     #buddy-toasts button { flex: none; display: flex; justify-content: space-between; gap: 10px;
       max-width: min(340px, 86vw); max-height: 30vh; overflow: hidden; padding: 8px 12px;
@@ -161,10 +203,13 @@ const buddyToasts = (function toasts() {
     #buddy-toasts .fill { position: absolute; inset: 0; background: rgba(108, 240, 139, .2);
       transform-origin: left; animation: buddy-fill linear both; }
     @keyframes buddy-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-    /* Gold: does something when clicked. Stays lowest so new toasts don't move it. */
-    #buddy-toasts button.gold { order: 2; display: block; padding: 12px 18px; border: 2px solid #ffc83d;
-      box-shadow: 0 0 18px rgba(255, 200, 61, .45); color: #f4e7c3; text-align: center; }
-    #buddy-toasts .gold strong { display: block; margin-top: 6px; color: #ffc83d; text-decoration: underline; }
+    /* Action: does something when clicked. Stays lowest so new toasts don't move it. */
+    #buddy-toasts button.action { order: 2; display: block; position: relative; isolation: isolate; padding: 12px 18px;
+      border: 2px solid rgb(var(--accent)); box-shadow: 0 0 18px rgba(var(--accent), .45); text-align: center; }
+    #buddy-toasts .gold { --accent: 255, 200, 61; }
+    #buddy-toasts .cyan { --accent: 95, 227, 240; }
+    #buddy-toasts .action .fill { z-index: -1; background: rgba(var(--accent), .22); } /* behind the text */
+    #buddy-toasts .action strong { display: block; margin-top: 6px; color: rgb(var(--accent)); text-decoration: underline; }
     @keyframes buddy-in { from { opacity: 0; transform: translateY(18px); } }
     @keyframes buddy-out { to { opacity: 0; transform: translateY(-18px); } }`;
   document.head.append(style);
@@ -240,30 +285,35 @@ const buddyToasts = (function toasts() {
     if (active.length > MAX_TOASTS) active[0].remove();
   }
 
-  // A gold one that runs onClick. Returns a function that closes it.
-  function showAction(text, linkText, onClick, ms) {
+  function makeFill(ms, elapsed = 0) {
+    const fill = document.createElement('span');
+    fill.className = 'fill';
+    fill.style.animationDuration = `${ms}ms`;
+    fill.style.animationDelay = `${-elapsed}ms`;
+    return fill;
+  }
+
+  // One that runs onClick. color: gold or cyan. Returns a function that closes it.
+  // Fills up over fillMs, starting elapsed ms in, and closes after ms.
+  function showAction(color, text, linkText, onClick, ms, fillMs, elapsed = 0) {
     const link = document.createElement('strong');
     link.textContent = linkText;
-    const toast = add('gold', onClick, text, link);
+    const toast = add(`action ${color}`, onClick, makeFill(fillMs, elapsed), text, link);
     restartTimer(toast, ms);
     return () => dismiss(toast);
   }
 
   // One that fills up over ms, starting elapsed ms in. Returns a function that closes it.
   function showTimed(text, className, ms, elapsed, onClick) {
-    const fill = document.createElement('span');
-    fill.className = 'fill';
-    fill.style.animationDuration = `${ms}ms`;
-    fill.style.animationDelay = `${-elapsed}ms`;
     const message = document.createElement('span');
     message.className = className;
     message.textContent = text;
-    const toast = add('timed', onClick, fill, message);
+    const toast = add('timed', onClick, makeFill(ms, elapsed), message);
     restartTimer(toast, ms - elapsed);
     return () => dismiss(toast);
   }
 
-  // Everything but gold.
+  // Everything but the action ones.
   const clear = () => box.querySelectorAll('.plain, .timed').forEach((el) => el.remove());
 
   return { show, showAction, showTimed, clear };
@@ -457,7 +507,6 @@ const buddyToasts = (function toasts() {
   }];
 
   // Which items get Use / Equip, by the game's own item tags.
-  const USE_TAGS = ['scroll', 'buff']; // buff: whetstones, lures
   const EQUIP_TAGS = ['weapon', 'armor', 'tool'];
   // Charms: tag unknown, so go by name.
   const CHARM_RE = /\b(charm|hearthstone|glyphfinder|tidecaller)\b/i;
@@ -830,7 +879,7 @@ const buddyToasts = (function toasts() {
       #app .panel-header, #app .header-right { flex-wrap: wrap; }
       #app #cmd-input { min-width: 0; }
 
-      #buddy-tabs { display: flex; flex: none; order: 1; gap: 6px; }
+      #buddy-tabs { display: flex; flex: none; order: 2; gap: 6px; }
       #buddy-tabs button { flex: 1; min-height: 42px; border: 1px solid var(--border); background: var(--panel);
         color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
       #buddy-tabs button.active { border-color: var(--border-bright); color: var(--green); }
@@ -886,8 +935,8 @@ const buddyToasts = (function toasts() {
   }
 
   // "Passed through Old Quarry. Continuing toward Crystal Cavern (30s)..." fills up
-  // over that time. Any travel message ending in a time works.
-  const TRAVEL_RE = /\b(?:toward|towards|to|for|into) ([^.(]+?) \((\d+)\s*s\)[.\u2026]*$/i;
+  // over that time. So does "You set out toward Misty Pier (30s)... Type 'stop' to cancel."
+  const TRAVEL_RE = /\b(?:toward|towards|to|for|into) ([^.(]+?) \((\d+)\s*s\)[.\u2026]*(\s*Type 'stop'.*)?$/i;
   let trip = null; // { text, className, to, start, ms, close }
 
   function endTrip() {
@@ -908,7 +957,8 @@ const buddyToasts = (function toasts() {
     const m = text.match(TRAVEL_RE);
     if (m) {
       endTrip();
-      trip = { text, className, to: m[1].toLowerCase(), start: Date.now(), ms: Number(m[2]) * 1000 };
+      // The "Type 'stop'" hint is left out of the notification.
+      trip = { text: text.slice(0, text.length - (m[3]?.length ?? 0)), className, to: m[1].toLowerCase(), start: Date.now(), ms: Number(m[2]) * 1000 };
       return true;
     }
     const arrivedIn = text.match(/^\[([^\]]+)\]/)?.[1].toLowerCase();
@@ -943,6 +993,7 @@ const buddyToasts = (function toasts() {
     for (const { addedNodes } of records) {
       for (const line of addedNodes) {
         const text = line.textContent.trim();
+        if (line.nodeType === 1 && /^>?\s*stop$/i.test(text)) endTrip(); // you cancelled it
         // Skip blank lines and the echo of your own commands.
         if (line.nodeType !== 1 || line.classList.contains('log-echo') || !text) continue;
         const startsTrip = trackTrip(text, line.className);
@@ -1003,21 +1054,11 @@ const buddyToasts = (function toasts() {
   const chat = document.getElementById('chat-log');
   if (!chat) return;
 
-  const FADE_MS = 350;
-
-  function flash() {
-    const el = document.createElement('div');
-    el.className = 'buddy-flash';
-    el.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#fff;pointer-events:none;';
-    document.body.append(el);
-    el.animate({ opacity: [1, 0] }, { duration: FADE_MS, easing: 'ease-out', fill: 'forwards' });
-    setTimeout(() => el.remove(), FADE_MS);
-  }
-
   // "\u2726 A crystal geode splits wide! Type `grab` for bonus ore!"
   // ---- Gold notification: the event's message, click to grab ----
 
-  const POPUP_MAX_MS = 60_000; // in case we never learn that the event ended
+  const SPARK_MS = 30_000; // how long an event lasts: timed in game, the game doesn't say
+  const POPUP_MAX_MS = SPARK_MS + 2000; // the room panel can be a second late
   const roomMeta = document.getElementById('room-meta');
   const roomName = () => document.getElementById('room-name')?.textContent;
   let popup = null; // { close, room, sawPill }
@@ -1029,10 +1070,10 @@ const buddyToasts = (function toasts() {
 
   function showPopup(message) {
     closePopup();
-    const close = buddyToasts?.showAction(message, 'Click here to grab', () => {
+    const close = buddyToasts?.showAction('gold', message, 'Click here to grab', () => {
       popup = null;
       document.dispatchEvent(new CustomEvent('buddy:send', { detail: 'grab' }));
-    }, POPUP_MAX_MS);
+    }, POPUP_MAX_MS, SPARK_MS);
     if (close) popup = { close, room: roomName(), sawPill: false };
   }
 
@@ -1040,8 +1081,8 @@ const buddyToasts = (function toasts() {
   // Close once that entry goes away, or when you leave the room.
   if (roomMeta) {
     new MutationObserver(() => {
-      if (!popup) return;
       const active = roomMeta.querySelector('.spark-pill.clickable-row') !== null;
+      if (!popup) return;
       if (roomName() !== popup.room || (popup.sawPill && !active)) closePopup();
       else if (active) popup.sawPill = true;
     }).observe(roomMeta, { childList: true });
@@ -1058,9 +1099,175 @@ const buddyToasts = (function toasts() {
     // Several at once is old chat being loaded, not something happening now.
     const message = added.length === 1 && sparkMessage(added[0]);
     if (!message) return;
-    flash();
+    screenFlash('#fff');
     showPopup(message);
   }).observe(chat, { childList: true });
+})();
+
+// ===== Renew the whetstone buff before it runs out =====
+
+(function whetstoneReminder() {
+  'use strict';
+
+  const skillsList = document.getElementById('skills-list');
+  if (!skillsList || !buddyToasts) return;
+
+  const WARN_SEC = 30;
+  // Bronze only works up to +1, iron up to +2 and so on, so the bonus says
+  // which one keeps it going: "Whetstone +5 min" -> obsidian
+  const METALS = ['bronze', 'iron', 'mithril', 'adamant', 'obsidian', 'runite'];
+
+  let close = null;  // closes the notification
+  let warned = false; // once per countdown
+
+  function whetstoneFor(label) {
+    const metal = METALS[Number(label.match(/\+(\d+)/)?.[1]) - 1];
+    return metal ? `${metal} whetstone` : null;
+  }
+
+  function warn(label, remSec, inventory) {
+    const name = whetstoneFor(label);
+    if (!name) return;
+    screenFlash('#5fe3f0');
+    const text = `${label.replace(/\s*min$/i, '')} is running out!`; // "Whetstone +5 min"
+    if (!inventory.some((item) => item.name === name)) {
+      buddyToasts.show(`${text} No ${name} left.`, 'log-line');
+      return;
+    }
+    close = buddyToasts.showAction('cyan', text, `Click here to use 1 ${name}`, () => {
+      close = null;
+      document.dispatchEvent(new CustomEvent('buddy:send', { detail: `use ${name}` }));
+    }, remSec * 1000, WARN_SEC * 1000, (WARN_SEC - remSec) * 1000);
+  }
+
+  function update() {
+    const player = typeof currentState === 'undefined' ? null : currentState?.player;
+    if (!player) return;
+    const buff = (player.buffs ?? []).find((b) => b.id === 'whetstone');
+    const remSec = buff?.remSec ?? 0;
+
+    if (remSec > 0 && remSec <= WARN_SEC) {
+      if (!warned) warn(buff.label, remSec, player.inventory ?? []);
+      warned = true;
+    } else { // renewed, or ran out
+      close?.();
+      close = null;
+      warned = false;
+    }
+  }
+
+  // The game redraws the skills with every update.
+  new MutationObserver(update).observe(skillsList, { childList: true });
+  update();
+})();
+
+// ===== Purple swirl when a scroll teleports you =====
+
+(function teleportSwirl() {
+  'use strict';
+
+  const log = document.getElementById('terminal-log');
+  if (!log) return;
+
+  const SWIRL_MS = 1000;
+  const NAME_MS = 2000; // the place's name outlasts the swirl
+  const SWIRL_OPACITY = 0.45;
+  // The game only sends these once the scroll has worked. They end in the place's name.
+  // \W* allows for a symbol in front.
+  const TELEPORT_RES = [
+    /^\W*You break the Scroll of Recall and snap\b.*?\bto ([^!\n]+)/i, // "... straight back to Askiiland Plaza!"
+    /^\W*The imbued waypoint scroll pulls you\b.*?\bto ([^!\n]+)/i,    // "... straight to Obsidian Depths!"
+  ];
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #buddy-swirl { position: fixed; inset: 0; z-index: 100000; overflow: hidden; pointer-events: none; }
+    #buddy-swirl .vortex { position: absolute; inset: 0;
+      background: radial-gradient(circle, rgba(76, 29, 149, .75), rgba(24, 6, 48, .95)); }
+    #buddy-swirl canvas { position: absolute; top: 50%; left: 50%; width: 150vmax; height: 150vmax; margin: -75vmax 0 0 -75vmax; }
+    #buddy-swirl .glow { position: absolute; inset: 0;
+      background: radial-gradient(circle, rgba(216, 180, 254, .8), rgba(168, 85, 247, .4) 14%, transparent 34%); }
+    #buddy-swirl .place { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      padding: 0 16px; color: #fff; font-size: clamp(34px, 8vw, 96px); font-weight: 800; line-height: 1.1;
+      letter-spacing: .04em; text-align: center; text-transform: uppercase;
+      text-shadow: 0 0 4px #2e1065, 0 0 12px #2e1065, 0 0 28px #2e1065, 0 0 50px #7e22ce; }`;
+  document.head.append(style);
+
+  // Spiral arms that get wider and fainter away from the centre.
+  function drawSpiral(canvas, arms, turns, colors) {
+    const size = canvas.width = canvas.height = 900;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.translate(size / 2, size / 2);
+    ctx.lineCap = 'round';
+    const STEPS = 90;
+    const point = (arm, t) => {
+      const angle = (arm / arms + t ** 0.6 * turns) * Math.PI * 2;
+      return [Math.cos(angle) * t * size / 2, Math.sin(angle) * t * size / 2];
+    };
+    for (let arm = 0; arm < arms; arm++) {
+      ctx.strokeStyle = colors[arm % colors.length];
+      for (let i = 0; i < STEPS; i++) {
+        const t = i / STEPS;
+        ctx.lineWidth = 2 + t * 46;
+        ctx.beginPath();
+        ctx.moveTo(...point(arm, t));
+        ctx.lineTo(...point(arm, (i + 1) / STEPS));
+        ctx.stroke();
+      }
+    }
+    // Fade the whole drawing at once: see-through segments would show where they overlap.
+    const fade = ctx.createRadialGradient(0, 0, 0, 0, 0, size / 2);
+    fade.addColorStop(0, 'rgba(0, 0, 0, .95)');
+    fade.addColorStop(1, 'rgba(0, 0, 0, .3)');
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = fade;
+    ctx.fillRect(-size / 2, -size / 2, size, size);
+  }
+
+  function swirl(place) {
+    document.getElementById('buddy-swirl')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'buddy-swirl';
+    const vortex = document.createElement('div');
+    vortex.className = 'vortex';
+    const back = document.createElement('canvas');
+    const front = document.createElement('canvas');
+    const glow = document.createElement('div');
+    glow.className = 'glow';
+    drawSpiral(back, 5, 1.1, ['#6d28d9', '#4c1d95']);
+    drawSpiral(front, 4, 1.6, ['#a855f7', '#d0a2f7', '#9333ea', '#e9d5ff']);
+    const name = document.createElement('div');
+    name.className = 'place';
+    name.textContent = place;
+    vortex.append(back, front, glow);
+    overlay.append(vortex, name);
+    document.body.append(overlay);
+
+    const timing = { duration: SWIRL_MS, fill: 'both' };
+    const peak = SWIRL_OPACITY;
+    vortex.animate({ opacity: [0, peak, peak, 0], offset: [0, 0.2, 0.45, 1] }, timing);
+    name.animate({ opacity: [0, 1, 1, 0], offset: [0, 0.12, 0.65, 1] }, { ...timing, duration: NAME_MS });
+    // No spinning or zooming for people who turned motion off on their device.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const spin = (el, degrees, from, to) => el.animate(
+        { transform: [`scale(${from}) rotate(0deg)`, `scale(${to}) rotate(${degrees}deg)`] },
+        { ...timing, easing: 'ease-out' },
+      );
+      spin(back, -50, 0.95, 1.1);
+      spin(front, -100, 0.85, 1.15);
+      name.animate({ transform: ['scale(.92)', 'scale(1)'] }, { ...timing, duration: 300, easing: 'ease-out' });
+    }
+    setTimeout(() => overlay.remove(), NAME_MS);
+  }
+
+  new MutationObserver((records) => {
+    for (const line of records.flatMap((r) => [...r.addedNodes])) {
+      const text = line.textContent.trim();
+      const place = TELEPORT_RES.map((re) => text.match(re)?.[1]).find(Boolean);
+      if (place) swirl(place);
+    }
+  }).observe(log, { childList: true });
 })();
 
 // ===== Skill icons =====
@@ -1217,21 +1424,10 @@ const buddyToasts = (function toasts() {
   const list = document.getElementById('inv-list');
   if (!list) return;
 
-  // [tag, color, name to go by if the tags can't be read, glow]. First match wins.
-  const COLORS = [
-    ['scroll', '#d0a2f7', /\bscroll\b/i],          // purple
-    ['buff', '#5fe3f0', /\b(whetstone|lure)\b/i],  // cyan
-    ['glyph', '#fff', /\bglyph\b/i, '0 0 1px silver'], // white with a silver glow
-  ];
-
   function colorItems() {
     for (const label of list.querySelectorAll('.inv-row > span:first-child')) {
       const name = label.textContent.replace(/^·\s*/, '').trim();
-      const tags = itemTags(name);
-      const match = COLORS.find(([tag, , re]) => (tags ? tags.includes(tag) : re.test(name)));
-      if (!match) continue;
-      label.style.color = match[1];
-      label.style.textShadow = match[3] ?? '';
+      paintItem(label, name);
     }
   }
 
@@ -1277,6 +1473,8 @@ const buddyToasts = (function toasts() {
       if (!items.has(item.name)) items.set(item.name, []);
       items.get(item.name).push(item);
     }
+    const player = typeof currentState === 'undefined' ? null : currentState?.player;
+    const bagFull = player ? player.inventory.length >= player.maxSlots : false;
     for (const [name, stacks] of items) {
       const cap = stackCap(name);
       const merge = collapsed && stacks.length > 1;
@@ -1286,7 +1484,9 @@ const buddyToasts = (function toasts() {
         const qtyEl = row.querySelector('.inv-qty');
         qtyEl.textContent = `x${first ? stacks.reduce((sum, s) => sum + s.qty, 0) : qty}`;
         // Exactly the cap: a stack over it means our number is out of date.
-        const full = first ? stacks.every((s) => s.qty === cap) : qty === cap;
+        // Collapsed, the number stands for all you have, so it's only full when
+        // there's no room for even one more: no free slot to start a new stack.
+        const full = collapsed ? bagFull && stacks.every((s) => s.qty === cap) : qty === cap;
         qtyEl.style.color = full ? FULL_COLOR : '';
         if (!first) return;
         const detail = document.createElement('span');
@@ -1381,4 +1581,177 @@ const buddyToasts = (function toasts() {
   }
 
   new MutationObserver(update).observe(list, { childList: true });
+})();
+
+// ===== Quick actions bar: use items, stop, gather, move =====
+
+(function quickActions() {
+  'use strict';
+
+  const app = document.getElementById('app');
+  const roomMeta = document.getElementById('room-meta');
+  if (!app || !roomMeta) return;
+
+  // The skill guide lists every node by skill: { mining_smithing: [{ kind: 'GATHER', name: 'Iron Vein' }] }.
+  // The game only loads it when you open the guide, so ask for it the same way.
+  let askedForGuide = false;
+  function loadGuide() {
+    if (typeof skillGuidesCache === 'undefined' || typeof ws === 'undefined') return null;
+    if (!skillGuidesCache && !askedForGuide && ws?.readyState === 1) {
+      askedForGuide = true;
+      ws.send(JSON.stringify({ type: 'skill_guide' }));
+    }
+    return skillGuidesCache;
+  }
+
+  function nodeIcon(name) {
+    const skill = Object.entries(loadGuide() ?? {})
+      .find(([, rows]) => rows.some((row) => row.kind === 'GATHER' && row.name === name))?.[0];
+    return skill ? skillIcon(skill) : null;
+  }
+
+  const ARROWS = { north: '↑', west: '←', east: '→', south: '↓' };
+
+  const style = document.createElement('style');
+  style.textContent = `
+    @media (min-width: 981px) { #app { grid-template-rows: minmax(0, 1fr) auto; } }
+    #buddy-quick { grid-column: 1 / -1; flex: none; order: 1; display: grid; gap: 8px 12px;
+      grid-template: 'items pad' auto 'actions pad' auto / minmax(0, 1fr) auto; align-items: center; padding: 8px 12px; background: var(--panel);
+      border: 1px solid var(--border-bright); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--border); }
+    #buddy-quick button { min-height: 28px; padding: 2px 10px; border: 1px solid var(--border-bright); background: var(--bg);
+      color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+    #buddy-quick button:hover { background: var(--border); color: var(--green); }
+    #buddy-quick .items { grid-area: items; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+    #buddy-quick .items:empty { display: none; }
+    #buddy-quick .items button { flex: none; white-space: nowrap; }
+    #buddy-quick .actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    #buddy-quick .stop { border-color: var(--red); color: var(--red); }
+    #buddy-quick .shop { color: var(--amber); }
+    #buddy-quick .level { color: var(--muted); font-size: 11px; }
+    #buddy-quick .pad { grid-area: pad; display: grid; grid-template-columns: 1fr 14px 1fr; gap: 4px; align-items: center;
+      width: 330px; text-align: center; }
+    #buddy-quick .pad > * { min-width: 0; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #buddy-quick .north, #buddy-quick .south { grid-column: 1 / -1; justify-self: center; width: calc(50% - 9px); }
+    #buddy-quick .here { padding: 0; color: var(--green); }
+    #buddy-quick .pad button:disabled { border: 1px dashed var(--border); background: none; color: var(--border-bright); cursor: default; }
+    @media (max-width: 980px) {
+      /* Items get the full width, and scroll sideways when there are many. */
+      #buddy-quick { grid-template-areas: 'items items' 'actions pad'; gap: 8px; padding: 6px 8px; }
+      #buddy-quick .pad { width: 206px; }
+      #buddy-quick .actions button { padding: 2px 6px; white-space: nowrap; }
+      #buddy-quick .lv { display: none; } /* just the number, to fit on one line */
+      #buddy-quick .pad button { min-height: 34px; padding: 2px 4px; font-size: 11px; line-height: 1.2; white-space: normal; }
+    }`;
+  document.head.append(style);
+
+  const send = (cmd) => document.dispatchEvent(new CustomEvent('buddy:send', { detail: cmd }));
+
+  function makeButton(className, cmd, ...content) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.append(...content);
+    btn.title = cmd;
+    btn.addEventListener('click', () => send(cmd));
+    return btn;
+  }
+
+  const items = document.createElement('div');
+  items.className = 'items';
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const pad = document.createElement('div');
+  pad.className = 'pad';
+  const bar = document.createElement('div');
+  bar.id = 'buddy-quick';
+  bar.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor in the command box
+  bar.append(items, actions, pad);
+  app.append(bar);
+
+  function padButton(dir, exits) {
+    const exit = exits.find((e) => e.dir === dir);
+    const btn = makeButton(dir, `go ${dir}`, exit ? `${ARROWS[dir]} ${exit.name}` : ARROWS[dir]);
+    btn.disabled = !exit;
+    btn.title = exit ? `Go ${dir} to ${exit.name}` : '';
+    return btn;
+  }
+
+  let drawnItems = '';
+  function renderItems() {
+    const player = typeof currentState === 'undefined' ? null : currentState?.player;
+    const counts = new Map(); // name -> how many, over all stacks
+    for (const { name, qty, tags } of player?.inventory ?? []) {
+      if (tags?.some((t) => USE_TAGS.includes(t))) counts.set(name, (counts.get(name) ?? 0) + qty);
+    }
+    const usable = [...counts].sort(([a], [b]) => a.localeCompare(b));
+    const now = JSON.stringify(usable);
+    if (now === drawnItems) return;
+    drawnItems = now;
+    items.replaceChildren(...usable.map(([name, qty]) => {
+      const count = document.createElement('span');
+      count.className = 'level';
+      count.textContent = ` x${qty}`;
+      const btn = makeButton('item', `use ${name}`, name, count);
+      btn.title = `Use ${name}`;
+      paintItem(btn, name);
+      return btn;
+    }));
+  }
+
+  let drawn = '';
+  function render() {
+    renderItems();
+    // The same nodes and exits as the "[Room] ... Exits: ... Nodes: ..." messages,
+    // but sent with every update, so also there after a reload.
+    const room = typeof currentState === 'undefined' ? null : currentState?.room;
+    const nodes = (room?.nodes ?? []).map(({ id, name, level }) => ({ id, name, level, icon: nodeIcon(name) }));
+    const exits = (room?.exits ?? []).map(({ dir, name }) => ({ dir, name }));
+    // [MARKET], [BANK] and [MY STALL], shown by the game in the plaza.
+    const plaza = document.getElementById('plaza-actions');
+    const shops = plaza && !plaza.classList.contains('hidden') ? [...plaza.querySelectorAll('button')] : [];
+    // Only redraw on a change, so a button can't be replaced mid-click.
+    const now = JSON.stringify([nodes, exits, shops.map((b) => b.id)]);
+    if (now === drawn) return;
+    drawn = now;
+
+    actions.replaceChildren(
+      makeButton('stop', 'stop', 'stop'),
+      ...nodes.map(({ id, name, level, icon }) => {
+        const lvl = document.createElement('span');
+        lvl.className = 'level';
+        const lv = document.createElement('span');
+        lv.className = 'lv';
+        lv.textContent = 'Lv ';
+        lvl.append(' ', lv, level);
+        const btn = makeButton('node', `gather ${id}`, `${icon ? `${icon} ` : ''}${id.replace(/_/g, ' ')}`, lvl);
+        btn.title = `Gather ${name ?? id}`;
+        return btn;
+      }),
+      ...shops.map((original) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shop';
+        btn.textContent = original.textContent.replace(/[[\]]/g, '').trim().toLowerCase();
+        btn.addEventListener('click', () => original.click());
+        return btn;
+      }),
+      // Anything that doesn't fit on a d-pad.
+      ...exits.filter((e) => !ARROWS[e.dir]).map((e) => makeButton('exit', `go ${e.dir}`, `${e.dir}: ${e.name}`)),
+    );
+    const here = document.createElement('span');
+    here.className = 'here';
+    here.textContent = '@';
+    pad.replaceChildren(padButton('north', exits), padButton('west', exits), here, padButton('east', exits),
+      padButton('south', exits));
+  }
+
+  // The game redraws the room panel with every update.
+  new MutationObserver(render).observe(roomMeta, { childList: true });
+  render();
+
+  // Notifications sit above the bar, whatever its height.
+  new ResizeObserver(() => {
+    const gap = parseFloat(getComputedStyle(app).rowGap) || 0;
+    app.style.setProperty('--buddy-bar', `${bar.offsetHeight ? bar.offsetHeight + gap : 0}px`);
+  }).observe(bar);
 })();
