@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      2.13.0
+// @version      2.14.0
 // @description  XP/hour and time to next level, right-click menus, and tabs with toasts on small screens
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -12,12 +12,49 @@
 // ==/UserScript==
 
 // Each feature is self-contained, so one breaking doesn't stop the others.
-// The exceptions are the patch notes, skill icons and notifications, which are shared.
+// The exceptions are the stack caps, patch notes, skill icons, item and settings
+// helpers, and notifications, which are shared.
+
+// ===== Stack caps: EDIT HERE when the game changes them =====
+
+// The game doesn't send these, they come from its patch notes (v0.2.2).
+// First match wins. Match by name, or by the game's item tag. cap: null means never full.
+const STACK_CAPS = [
+  { name: /^blank glyph$/i, cap: 50 },
+  { name: /\bglyph\b/i, cap: 100 }, // infused glyphs
+  { tag: 'weapon', cap: null }, // unknown for gear
+  { tag: 'armor', cap: null },
+  { tag: 'tool', cap: null },
+];
+const DEFAULT_STACK_CAP = 10;
+
+function stackCap(name) {
+  const tags = itemTags(name) ?? [];
+  const rule = STACK_CAPS.find((c) => (c.name ? c.name.test(name) : tags.includes(c.tag)));
+  return rule ? rule.cap : DEFAULT_STACK_CAP;
+}
 
 // ===== Buddy patch notes =====
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '2.14.0',
+    date: '2026-12-24',
+    title: 'Inventory Overhaul, Smelting & Smithing',
+    changes: [
+      'Inventory: sorted by name, with the biggest stacks first.',
+      'Inventory: a collapse button combines stacks of the same item into one row.',
+      'Inventory: item colors. Purple scrolls, cyan whetstones and glowing white glyphs.',
+      'Inventory: the count turns yellow when a stack is full.',
+      'Inventory: rows flash green when you gain items and red when you lose some.',
+      'Right-click an ore to smelt it into bars.',
+      'Right-click a bar to smith a sword, axe, pickaxe, armor or whetstones. The menu shows the bars needed.',
+      'Whatever you right-click stays highlighted while its menu is open.',
+      'Click an unlock in the skill guide to inspect it.',
+      'Travel notifications fill up as you get closer.',
+    ],
+  },
   {
     version: '2.13.0',
     date: '2026-12-24',
@@ -62,6 +99,34 @@ const SKILL_ICONS = [
 ];
 const skillIcon = (name) => SKILL_ICONS.find(([re]) => re.test(name))?.[1];
 
+// ===== Item tag lookup =====
+
+// The game's own tags for an item in your bag, or undefined if they can't be read.
+function itemTags(name) {
+  const state = typeof currentState === 'undefined' ? null : currentState;
+  return state?.player?.inventory?.find((it) => it.name === name)?.tags;
+}
+
+// Name and stack size of an inventory row. The size is remembered on the row, as
+// collapsing replaces the number shown.
+function readInvRow(row) {
+  const name = row.querySelector('span')?.textContent.replace(/^·\s*/, '').trim() ?? '';
+  row.dataset.qty ??= row.querySelector('.inv-qty')?.textContent.match(/\d+/)?.[0] ?? 0;
+  return { row, name, qty: Number(row.dataset.qty) };
+}
+
+// ===== Saved settings =====
+
+const buddySettings = {
+  KEY: 'askiiland-buddy', // { skipConfirm: { drop: true }, collapsed: true }
+  load() {
+    try { return JSON.parse(localStorage.getItem(this.KEY)) ?? {}; } catch { return {}; }
+  },
+  save(changes) {
+    try { localStorage.setItem(this.KEY, JSON.stringify({ ...this.load(), ...changes })); } catch { /* storage blocked */ }
+  },
+};
+
 // ===== Notifications: rise in at the bottom, rise and fade away =====
 
 const buddyToasts = (function toasts() {
@@ -90,8 +155,14 @@ const buddyToasts = (function toasts() {
     #buddy-toasts button.leaving { animation: buddy-out .3s ease-in forwards; pointer-events: none; }
     #buddy-toasts .log-line { margin: 0; min-width: 0; }
     #buddy-toasts .count { color: var(--muted); }
+    /* Timed: fills from left to right. Sits below the plain ones, above gold. */
+    #buddy-toasts button.timed { order: 1; position: relative; }
+    #buddy-toasts .timed .log-line { position: relative; }
+    #buddy-toasts .fill { position: absolute; inset: 0; background: rgba(108, 240, 139, .2);
+      transform-origin: left; animation: buddy-fill linear both; }
+    @keyframes buddy-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
     /* Gold: does something when clicked. Stays lowest so new toasts don't move it. */
-    #buddy-toasts button.gold { order: 1; display: block; padding: 12px 18px; border: 2px solid #ffc83d;
+    #buddy-toasts button.gold { order: 2; display: block; padding: 12px 18px; border: 2px solid #ffc83d;
       box-shadow: 0 0 18px rgba(255, 200, 61, .45); color: #f4e7c3; text-align: center; }
     #buddy-toasts .gold strong { display: block; margin-top: 6px; color: #ffc83d; text-decoration: underline; }
     @keyframes buddy-in { from { opacity: 0; transform: translateY(18px); } }
@@ -178,9 +249,24 @@ const buddyToasts = (function toasts() {
     return () => dismiss(toast);
   }
 
-  const clearPlain = () => box.querySelectorAll('.plain').forEach((el) => el.remove());
+  // One that fills up over ms, starting elapsed ms in. Returns a function that closes it.
+  function showTimed(text, className, ms, elapsed, onClick) {
+    const fill = document.createElement('span');
+    fill.className = 'fill';
+    fill.style.animationDuration = `${ms}ms`;
+    fill.style.animationDelay = `${-elapsed}ms`;
+    const message = document.createElement('span');
+    message.className = className;
+    message.textContent = text;
+    const toast = add('timed', onClick, fill, message);
+    restartTimer(toast, ms - elapsed);
+    return () => dismiss(toast);
+  }
 
-  return { show, showAction, clearPlain };
+  // Everything but gold.
+  const clear = () => box.querySelectorAll('.plain, .timed').forEach((el) => el.remove());
+
+  return { show, showAction, showTimed, clear };
 })();
 
 // ===== XP per hour, under each skill =====
@@ -379,13 +465,8 @@ const buddyToasts = (function toasts() {
   const USE_RE = /\b(scroll|whetstone|lure)\b/i;
   const EQUIP_RE = /\b(\w*sword|\w*axe|rod|dagger|bow|armou?r|helm|helmet|shield|\w*mail|platebody|platelegs|boots|gloves)\b/i;
 
-  function tagsOf(name) {
-    const state = typeof currentState === 'undefined' ? null : currentState;
-    return state?.player?.inventory?.find((it) => it.name === name)?.tags;
-  }
-
   function primaryActions(name) {
-    const tags = tagsOf(name);
+    const tags = itemTags(name);
     const is = (list, re) => (tags ? tags.some((t) => list.includes(t)) : re.test(name));
     if (is(USE_TAGS, USE_RE)) return [run('Use', `use ${name}`)];
     if (is(EQUIP_TAGS, EQUIP_RE) || CHARM_RE.test(name)) return [run('Equip', `equip ${name}`)];
@@ -395,20 +476,14 @@ const buddyToasts = (function toasts() {
   // ---- "Are you sure?" for things you can't undo ----
 
   const CONFIRM_ALL = ['drop', 'offer'];
-  const STORE_KEY = 'askiiland-buddy'; // { skipConfirm: { drop: true } }
 
-  function loadSettings() {
-    try { return JSON.parse(localStorage.getItem(STORE_KEY)) ?? {}; } catch { return {}; }
-  }
   function skipConfirmFor(verb) {
-    const settings = loadSettings();
-    settings.skipConfirm = { ...settings.skipConfirm, [verb]: true };
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch { /* storage blocked: keep asking */ }
+    buddySettings.save({ skipConfirm: { ...buddySettings.load().skipConfirm, [verb]: true } });
   }
 
   function confirmAll(label, verb, name) {
     const cmd = `${verb} ${name} all`;
-    if (!CONFIRM_ALL.includes(verb) || loadSettings().skipConfirm?.[verb]) { send(cmd); return; }
+    if (!CONFIRM_ALL.includes(verb) || buddySettings.load().skipConfirm?.[verb]) { send(cmd); return; }
 
     const dialog = document.createElement('dialog');
     dialog.className = 'buddy-confirm';
@@ -439,6 +514,28 @@ const buddyToasts = (function toasts() {
     pretype('X...', `${verb} ${name} `),
     ['All', () => confirmAll(label, verb, name)],
   ]];
+
+  // "iron ore" -> "iron bar". Ores whose bar has another name go in BAR_FOR.
+  const BAR_FOR = { copper: 'bronze', tin: 'bronze' };
+  function barFrom(name) {
+    const metal = name.match(/^(.+) ore$/i)?.[1].toLowerCase();
+    return metal && `${BAR_FOR[metal] ?? metal} bar`;
+  }
+
+  // Smith > Sword (3 bars ea.) > 1, 5, 10, X..., All
+  // [label, item in the command, bars each], the same for every metal.
+  const SMITHABLE = [
+    ['Sword', 'sword', 3],
+    ['Axe', 'axe', 2],
+    ['Pickaxe', 'pickaxe', 2],
+    ['Armor', 'armor', 4],
+    ['3x Whetstone', 'whetstone', 1], // one bar always makes three
+  ];
+  function smithMenu(name) {
+    const metal = name.match(/^(.+) bar$/i)?.[1].toLowerCase();
+    return metal && ['Smith', SMITHABLE.map(([label, item, bars]) => amountMenu(
+      `${label} (${bars} bar${bars === 1 ? '' : 's'} ea.)`, 'smith', `${metal} ${item}`))];
+  }
 
   // Glyph wells take item offerings, but not glyphs themselves.
   const WELLS = ['sunlit well', 'astral well'];
@@ -472,11 +569,15 @@ const buddyToasts = (function toasts() {
       const name = row.querySelector('span').textContent.replace(/^·\s*/, '').trim();
       const [inspect, typeCommand] = itemActions(name);
       const atWell = WELLS.includes(roomName()) && !/glyph/i.test(name);
+      const bar = barFrom(name);
+      const smith = smithMenu(name);
       const inTown = !plaza.classList.contains('hidden');
       return {
         title: name,
         actions: [
           ...primaryActions(name),
+          ...(bar ? [amountMenu('Smelt', 'smith', bar)] : []), // the amount is in bars
+          ...(smith ? [smith] : []),
           inspect,
           ...(atWell ? [amountMenu('Offer', 'offer', name)] : []),
           ...(inTown ? [amountMenu('Deposit', 'deposit', name)] : []),
@@ -539,21 +640,61 @@ const buddyToasts = (function toasts() {
     .buddy-confirm button { padding: 6px 14px; border: 1px solid #3c7a50; background: none; color: inherit;
       font: inherit; cursor: pointer; }
     .buddy-confirm .yes { border-color: #eb7a7a; color: #eb7a7a; }
+    .buddy-marked { background: rgba(108, 240, 139, .08); } /* the game's own hover colour */
     .actx-row { position: relative; }
     .actx-row.has-sub > button::after { content: '\\25B8'; float: right; margin-left: 16px; }
     .actx-sub { display: none; min-width: 90px; padding: 4px 0; background: #0a110d; border: 1px solid #3c7a50; }
-    .actx-row.open > .actx-sub { display: block; position: absolute; left: 100%; top: -5px; }
-    .actx-row.open > .actx-sub.left { left: auto; right: 100%; }
-    .actx.inline .actx-row.open > .actx-sub { position: static; border: 0; padding: 0 0 4px 16px; }
+    .actx-sub button { white-space: nowrap; }
+    .actx-row.open > .actx-sub { display: block; width: max-content; position: absolute; left: 100%; top: -5px; }
+    .actx.left .actx-row.open > .actx-sub { left: auto; right: 100%; }
+    .actx.inline { max-height: 100vh; overflow-y: auto; }
+    .actx.inline .actx-row.open > .actx-sub { position: static; width: auto; border: 0; padding: 0 0 4px 16px; }
     .actx-row.open > button { background: #1c3a28; color: #6cf08b; }
     .actx button:hover, .actx button:focus { background: #1c3a28; color: #6cf08b; outline: none; }`;
   document.head.append(style);
 
   let menu = null;
   let hoverTimer = 0;
-  const close = () => { clearTimeout(hoverTimer); menu?.remove(); menu = null; };
+  const close = () => {
+    clearTimeout(hoverTimer);
+    unmark();
+    menu?.remove();
+    menu = null;
+  };
 
-  const SUB_WIDTH = 110; // room a submenu needs beside the menu
+  // ---- Keep the right-clicked thing highlighted while its menu is open ----
+
+  let marked = null; // { el, find }
+
+  function mark(el, selector, describe, title) {
+    const inLog = el.closest('#terminal-log');
+    if (inLog && el.textContent.includes('\n')) return; // a whole map in one message: too much to light up
+    // Same title can appear twice (two stacks of ore), so remember which one it was.
+    const same = () => [...document.querySelectorAll(selector)].filter((other) => describe(other)?.title === title);
+    const index = inLog ? -1 : same().indexOf(el);
+    marked = { el, find: () => (index < 0 ? null : same()[index]) };
+    el.classList.add('buddy-marked');
+  }
+
+  function unmark() {
+    marked?.el.classList.remove('buddy-marked');
+    marked = null;
+  }
+
+  // The game replaces these rows every second, so mark the new one each time.
+  const redraws = new MutationObserver(() => {
+    if (!marked || marked.el.isConnected) return;
+    const el = marked.find();
+    if (!el) return;
+    marked.el = el;
+    el.classList.add('buddy-marked');
+  });
+  for (const id of ['inv-list', 'equip-list', 'players-list', 'room-meta', 'ascii-view']) {
+    const list = document.getElementById(id);
+    if (list) redraws.observe(list, { childList: true });
+  }
+
+  const SUB_WIDTH = 160; // room each level of submenu needs beside the menu
   const HOVER_MS = 150;  // lets the mouse cut across a neighbouring row
 
   function clampToScreen() {
@@ -562,18 +703,20 @@ const buddyToasts = (function toasts() {
     menu.style.top = `${Math.max(0, Math.min(top, innerHeight - menu.offsetHeight))}px`;
   }
 
-  // Opens this row's submenu, if it has one, and closes any other.
+  // Closes everything open at this row's level, then opens its submenu if it has one.
   function openRow(row) {
-    menu.querySelector('.actx-row.open')?.classList.remove('open');
-    const sub = row?.querySelector('.actx-sub');
+    row.parentElement.querySelectorAll('.actx-row.open').forEach((el) => el.classList.remove('open'));
+    const sub = row.querySelector('.actx-sub');
     if (!sub) return;
     row.classList.add('open');
     if (menu.classList.contains('inline')) { clampToScreen(); return; }
-    sub.classList.toggle('left', menu.getBoundingClientRect().right + SUB_WIDTH > innerWidth);
     sub.style.top = '';
     const below = sub.getBoundingClientRect().bottom - innerHeight;
     if (below > 0) sub.style.top = `${-5 - below}px`;
   }
+
+  // How many levels of submenu hang off these actions.
+  const depthOf = (actions) => Math.max(0, ...actions.map(([, a]) => (Array.isArray(a) ? 1 + depthOf(a) : 0)));
 
   function makeRow([label, action]) {
     const row = document.createElement('div');
@@ -591,8 +734,8 @@ const buddyToasts = (function toasts() {
       row.append(sub);
       btn.addEventListener('click', () => {
         clearTimeout(hoverTimer);
-        const collapse = menu.classList.contains('inline') && row.classList.contains('open');
-        openRow(collapse ? null : row);
+        if (menu.classList.contains('inline') && row.classList.contains('open')) row.classList.remove('open');
+        else openRow(row);
       });
     } else {
       btn.addEventListener('click', () => { close(); action(); });
@@ -606,20 +749,21 @@ const buddyToasts = (function toasts() {
     const head = document.createElement('div');
     head.className = 'actx-title';
     head.textContent = title;
-    const rows = actions.map(makeRow);
-    menu.append(head, ...rows);
+    menu.append(head, ...actions.map(makeRow));
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;
     document.body.append(menu);
     clampToScreen();
 
-    // No room on either side (phones): submenus unfold inside the menu, on tap.
-    const box = menu.getBoundingClientRect();
-    if (box.right + SUB_WIDTH > innerWidth && box.left < SUB_WIDTH) {
-      menu.classList.add('inline');
-      return;
+    // Submenus go right, or left near the edge. With no room on either side
+    // (phones) they unfold inside the menu, on tap.
+    const { left, right } = menu.getBoundingClientRect();
+    const room = SUB_WIDTH * depthOf(actions);
+    if (right + room > innerWidth) {
+      menu.classList.add(left >= room ? 'left' : 'inline');
+      if (left < room) return;
     }
-    for (const row of rows) {
+    for (const row of menu.querySelectorAll('.actx-row')) {
       row.addEventListener('mouseenter', () => {
         clearTimeout(hoverTimer);
         hoverTimer = setTimeout(() => openRow(row), HOVER_MS);
@@ -637,6 +781,7 @@ const buddyToasts = (function toasts() {
       if (!info) continue;
       e.preventDefault();
       open(info, e.clientX, e.clientY);
+      mark(el, selector, describe, info.title);
       return;
     }
   });
@@ -740,6 +885,38 @@ const buddyToasts = (function toasts() {
     if (app.dataset.tab !== 'terminal') addToast(text, className);
   }
 
+  // "Passed through Old Quarry. Continuing toward Crystal Cavern (30s)..." fills up
+  // over that time. Any travel message ending in a time works.
+  const TRAVEL_RE = /\b(?:toward|towards|to|for|into) ([^.(]+?) \((\d+)\s*s\)[.\u2026]*$/i;
+  let trip = null; // { text, className, to, start, ms, close }
+
+  function endTrip() {
+    trip?.close?.();
+    trip = null;
+  }
+
+  function showTrip() {
+    const elapsed = trip ? Date.now() - trip.start : 0;
+    if (!trip || elapsed >= trip.ms) return;
+    trip.close = buddyToasts?.showTimed(trip.text, trip.className, trip.ms, elapsed,
+      () => { trip = null; }); // dismissed: don't bring it back on a tab switch
+  }
+
+  // Followed on every tab, so the bar is right when you leave the terminal mid-trip.
+  // Returns true if the line started a trip.
+  function trackTrip(text, className) {
+    const m = text.match(TRAVEL_RE);
+    if (m) {
+      endTrip();
+      trip = { text, className, to: m[1].toLowerCase(), start: Date.now(), ms: Number(m[2]) * 1000 };
+      return true;
+    }
+    const arrivedIn = text.match(/^\[([^\]]+)\]/)?.[1].toLowerCase();
+    // Arrived, or started doing something else instead.
+    if (trip && (arrivedIn === trip.to || /^You begin /i.test(text))) endTrip();
+    return false;
+  }
+
   function handleLine(text, className) {
     const name = text.match(/^\[([^\]]+)\]/)?.[1];
     if (name) {
@@ -763,12 +940,15 @@ const buddyToasts = (function toasts() {
   }
 
   new MutationObserver((records) => {
-    if (!smallScreen.matches || app.dataset.tab === 'terminal' || app.classList.contains('hidden')) return;
     for (const { addedNodes } of records) {
       for (const line of addedNodes) {
+        const text = line.textContent.trim();
         // Skip blank lines and the echo of your own commands.
-        if (line.nodeType !== 1 || line.classList.contains('log-echo') || !line.textContent.trim()) continue;
-        handleLine(line.textContent.trim(), line.className);
+        if (line.nodeType !== 1 || line.classList.contains('log-echo') || !text) continue;
+        const startsTrip = trackTrip(text, line.className);
+        if (!smallScreen.matches || app.dataset.tab === 'terminal' || app.classList.contains('hidden')) continue;
+        if (startsTrip) showTrip();
+        else handleLine(text, line.className);
       }
     }
   }).observe(log, { childList: true });
@@ -777,8 +957,10 @@ const buddyToasts = (function toasts() {
 
   function show(key) {
     if (app.dataset.tab === key) return;
+    const fromTerminal = app.dataset.tab === 'terminal';
     app.dataset.tab = key;
-    if (key === 'terminal') buddyToasts?.clearPlain();
+    if (key === 'terminal') buddyToasts?.clear();
+    else if (fromTerminal && smallScreen.matches) showTrip();
     for (const btn of nav.children) btn.classList.toggle('active', btn.dataset.tab === key);
     // Hidden panels can't scroll, so catch up on what arrived meanwhile.
     toBottom(log);
@@ -792,7 +974,7 @@ const buddyToasts = (function toasts() {
   });
   // Leaving the small layout brings hidden panels back: scroll those too.
   smallScreen.addEventListener('change', () => {
-    buddyToasts?.clearPlain();
+    buddyToasts?.clear();
     toBottom(log);
     toBottom(chat);
   });
@@ -978,4 +1160,225 @@ const buddyToasts = (function toasts() {
   gameBody.before(make('div', 'modal-controls', make('div', 'tag-row', ...tabs.map((tab) => tab.btn))));
   gameBody.after(buddyBody);
   select(gameBody);
+})();
+
+// ===== Click an unlock in the skill guide to inspect it =====
+
+(function guideInspect() {
+  'use strict';
+
+  const body = document.getElementById('guide-body');
+  if (!body) return;
+
+  // Columns: level, type, unlock name, details.
+  const NAME_CELL = '.ascii-table tbody td:nth-child(3)';
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #guide-body ${NAME_CELL} { cursor: pointer; }
+    #guide-body ${NAME_CELL}:hover { text-decoration: underline; text-underline-offset: 3px; }`;
+  document.head.append(style);
+
+  body.addEventListener('click', (e) => {
+    const name = e.target.closest(NAME_CELL)?.textContent.trim().toLowerCase();
+    if (!name) return;
+    // The answer goes to the terminal, which this window covers.
+    document.getElementById('guide-close-btn')?.click();
+    document.dispatchEvent(new CustomEvent('buddy:send', { detail: `inspect ${name}` }));
+    document.dispatchEvent(new Event('buddy:show-terminal'));
+  });
+})();
+
+// ===== Inventory sorted by name, then biggest stack first =====
+
+(function sortInventory() {
+  'use strict';
+
+  const list = document.getElementById('inv-list');
+  if (!list) return;
+
+  function sort() {
+    const rows = [...list.querySelectorAll('.inv-row')].map(readInvRow);
+    rows.sort((a, b) => a.name.localeCompare(b.name) || b.qty - a.qty);
+    // The list is a flex column, so this reorders it without moving the game's elements.
+    rows.forEach(({ row }, i) => { row.style.order = i; });
+  }
+
+  // The game redraws the list every second.
+  new MutationObserver(sort).observe(list, { childList: true });
+  sort();
+})();
+
+// ===== Item colors in the inventory =====
+
+(function itemColors() {
+  'use strict';
+
+  const list = document.getElementById('inv-list');
+  if (!list) return;
+
+  // [tag, color, name to go by if the tags can't be read, glow]. First match wins.
+  const COLORS = [
+    ['scroll', '#d0a2f7', /\bscroll\b/i],          // purple
+    ['buff', '#5fe3f0', /\b(whetstone|lure)\b/i],  // cyan
+    ['glyph', '#fff', /\bglyph\b/i, '0 0 1px silver'], // white with a silver glow
+  ];
+
+  function colorItems() {
+    for (const label of list.querySelectorAll('.inv-row > span:first-child')) {
+      const name = label.textContent.replace(/^·\s*/, '').trim();
+      const tags = itemTags(name);
+      const match = COLORS.find(([tag, , re]) => (tags ? tags.includes(tag) : re.test(name)));
+      if (!match) continue;
+      label.style.color = match[1];
+      label.style.textShadow = match[3] ?? '';
+    }
+  }
+
+  // The game redraws the list every second.
+  new MutationObserver(colorItems).observe(list, { childList: true });
+  colorItems();
+})();
+
+// ===== Full stacks in yellow, and a button to collapse stacks =====
+
+(function inventoryStacks() {
+  'use strict';
+
+  const list = document.getElementById('inv-list');
+  const header = list?.closest('.inv-block')?.querySelector('.sub-title');
+  if (!header) return;
+
+  const FULL_COLOR = '#ffd84a';
+  let collapsed = Boolean(buddySettings.load().collapsed);
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .buddy-merged { display: none !important; }
+    .buddy-stacks { color: var(--muted); font-size: 12px; }
+    #buddy-collapse { --pill: #4fae69; align-self: flex-start; margin-bottom: 9px; padding: 0 5px;
+      border: 1px solid var(--pill); border-radius: 5px; background: none; color: var(--pill);
+      font: inherit; font-size: 11.5px; line-height: 1.4; cursor: pointer; }
+    #buddy-collapse[aria-pressed="true"] { background: var(--pill); color: var(--bg); }`;
+  document.head.append(style);
+
+  // [10, 10, 10, 10, 10, 3] -> "(5 * 10 + 3)"
+  function describeStacks(sizes) {
+    const counts = new Map();
+    for (const size of [...sizes].sort((a, b) => b - a)) counts.set(size, (counts.get(size) ?? 0) + 1);
+    return `(${[...counts].map(([size, n]) => (n > 1 ? `${n} * ${size}` : size)).join(' + ')})`;
+  }
+
+  function render() {
+    const items = new Map(); // name -> its rows, in the game's order
+    for (const row of list.querySelectorAll('.inv-row')) {
+      row.querySelector('.buddy-stacks')?.remove();
+      const item = readInvRow(row);
+      if (!items.has(item.name)) items.set(item.name, []);
+      items.get(item.name).push(item);
+    }
+    for (const [name, stacks] of items) {
+      const cap = stackCap(name);
+      const merge = collapsed && stacks.length > 1;
+      stacks.forEach(({ row, qty }, i) => {
+        row.classList.toggle('buddy-merged', merge && i > 0);
+        const first = merge && i === 0;
+        const qtyEl = row.querySelector('.inv-qty');
+        qtyEl.textContent = `x${first ? stacks.reduce((sum, s) => sum + s.qty, 0) : qty}`;
+        // Exactly the cap: a stack over it means our number is out of date.
+        const full = first ? stacks.every((s) => s.qty === cap) : qty === cap;
+        qtyEl.style.color = full ? FULL_COLOR : '';
+        if (!first) return;
+        const detail = document.createElement('span');
+        detail.className = 'buddy-stacks';
+        detail.textContent = describeStacks(stacks.map((s) => s.qty));
+        row.querySelector('span').after(detail);
+      });
+    }
+  }
+
+  const button = document.createElement('button');
+  button.id = 'buddy-collapse';
+  button.type = 'button';
+  button.textContent = 'collapse';
+  button.title = 'Combine stacks of the same item';
+  button.setAttribute('aria-pressed', collapsed);
+  button.addEventListener('click', () => {
+    collapsed = !collapsed;
+    button.setAttribute('aria-pressed', collapsed);
+    buddySettings.save({ collapsed });
+    render();
+  });
+  header.after(button);
+
+  // Only for the bag, not the EQUIP tab.
+  const showButton = () => button.classList.toggle('hidden', list.classList.contains('hidden'));
+  new MutationObserver(showButton).observe(list, { attributeFilter: ['class'] });
+  showButton();
+
+  // The game redraws the list every second.
+  new MutationObserver(render).observe(list, { childList: true });
+  render();
+})();
+
+// ===== Flash inventory rows that change =====
+
+(function flashChanges() {
+  'use strict';
+
+  const list = document.getElementById('inv-list');
+  if (!list) return;
+
+  const FADE_MS = 900;
+  const ADDED = 'rgba(108, 240, 139, .45)';
+  const REMOVED = 'rgba(235, 122, 122, .45)';
+
+  let before = null;         // name -> stack sizes, biggest first; null until the first draw
+  const flashes = new Map(); // "name#index", or "name" when collapsed -> { color, start }
+
+  // name -> [{ row, qty }], biggest stack first
+  function readRows() {
+    const items = new Map();
+    for (const item of [...list.querySelectorAll('.inv-row')].map(readInvRow)) {
+      if (!items.has(item.name)) items.set(item.name, []);
+      items.get(item.name).push(item);
+    }
+    for (const stacks of items.values()) stacks.sort((a, b) => b.qty - a.qty);
+    return items;
+  }
+
+  const total = (sizes) => sizes.reduce((sum, n) => sum + n, 0);
+
+  // Flashes the row if it changed, or carries on a flash from before the redraw.
+  function flashRow(row, key, change, now) {
+    if (before && change) flashes.set(key, { color: change > 0 ? ADDED : REMOVED, start: now });
+    const flash = flashes.get(key);
+    if (!flash) return;
+    const elapsed = now - flash.start;
+    if (elapsed >= FADE_MS) { flashes.delete(key); return; }
+    row.animate({ backgroundColor: [flash.color, 'transparent'] }, { duration: FADE_MS, easing: 'ease-out' })
+      .currentTime = elapsed;
+  }
+
+  function update() {
+    const items = readRows();
+    const now = Date.now();
+    for (const [name, stacks] of items) {
+      const old = before?.get(name) ?? [];
+      // Collapsed: one row stands for all the stacks.
+      if (stacks.some(({ row }) => row.classList.contains('buddy-merged'))) {
+        const { row } = stacks.find((s) => !s.row.classList.contains('buddy-merged'));
+        flashRow(row, name, total(stacks.map((s) => s.qty)) - total(old), now);
+        continue;
+      }
+      stacks.forEach(({ row, qty }, i) => {
+        // A whole stack went away: show it on the last one that's left.
+        const lostStack = i === stacks.length - 1 && old.length > stacks.length;
+        flashRow(row, `${name}#${i}`, qty - (old[i] ?? 0) || (lostStack ? -1 : 0), now);
+      });
+    }
+    before = new Map([...items].map(([name, stacks]) => [name, stacks.map((s) => s.qty)]));
+  }
+
+  new MutationObserver(update).observe(list, { childList: true });
 })();
