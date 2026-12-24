@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      2.15.0
+// @version      2.16.0
 // @description  XP/hour and time to next level, right-click menus, and tabs with toasts on small screens
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -32,10 +32,49 @@ function stackCap(name) {
   return rule ? rule.cap : DEFAULT_STACK_CAP;
 }
 
+// How many more of an item fit in the bag as it is now: free slots, plus room on
+// the stacks you have. For crafting, slots that free up on the way don't count,
+// as the game may want the room up front.
+function roomFor(name) {
+  const { inventory, maxSlots } = currentState.player;
+  const cap = stackCap(name) ?? Infinity;
+  const free = Math.max(0, maxSlots - inventory.length);
+  const onStacks = inventory.reduce((sum, item) => sum + (item.name === name ? Math.max(0, cap - item.qty) : 0), 0);
+  return onStacks + (free ? free * cap : 0);
+}
+
 // ===== Buddy patch notes =====
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '2.16.0',
+    date: '2026-12-24',
+    title: 'Every Room Action',
+    changes: [
+      'The quick actions bar now has everything from the game\'s own room buttons: monsters, events, surges, barter, the ferry and crafting.',
+      'Click an item in the inventory to use, eat, equip or burn it. The line below says what a click will do. On a phone, tap once to select and again to do it.',
+      'The buttons on each item are gone, and inspect is in the right-click menu.',
+      'The quick actions bar has your food too, and anything else you can use.',
+      'Recall and waypoint scrolls moved to a new teleport menu, next to the d-pad.',
+      'A map button next to the d-pad shows the world map in the terminal.',
+      'The skills can be collapsed too: just the icon, progress bar and level on one line each, plus the XP per hour of the one you are training.',
+      'Items have their colors in the bank, the market and your stall too.',
+      'Smelting or smithing All now makes as many as you have the ingredients and bag space for, instead of failing.',
+      'Right-click raw fish to cook it: 1, 5, 10, any amount or All.',
+      'Withdrawing ALL from the bank takes as many as fit in your bag, instead of failing.',
+      'The bank has an X button to withdraw or deposit any amount, and its buttons now line up.',
+      'The crafting window has a search field, for items or ingredients, and its tabs are now filters you can combine.',
+      'Craft\u2026 in the right-click menu of an item opens that window with the item searched for.',
+      'On the map, zones you have a waypoint or recall scroll for are purple, and right-clicking them offers to teleport.',
+      'Using a recall or waypoint scroll clears the terminal first, so you arrive to a clean one.',
+      'New settings window, behind the cog above the terminal. Choose the teleportation effect (none, name only or animated), and whether teleporting clears the terminal.',
+      'The whetstone reminder knows aetherium and celestite whetstones.',
+      'The right-click menu can eat, burn, use or equip anything the game has a button for, cloaks included.',
+      'Fixed: the inventory no longer gets squeezed out in short windows.',
+      'Fixed: the right column is no longer cut off in narrower windows.',
+    ],
+  },
   {
     version: '2.15.0',
     date: '2026-12-24',
@@ -117,7 +156,34 @@ const skillIcon = (name) => SKILL_ICONS.find(([re]) => re.test(name))?.[1];
 // The game's own tags for an item in your bag, or undefined if they can't be read.
 function itemTags(name) {
   const state = typeof currentState === 'undefined' ? null : currentState;
-  return state?.player?.inventory?.find((it) => it.name === name)?.tags;
+  const { player, room } = state ?? {};
+  return [player?.inventory, player?.bank, player?.myShop?.items, room?.marketListings]
+    .flatMap((items) => items ?? []).find((it) => it.name === name && it.tags)?.tags;
+}
+
+// What the game's own button for an item does: 'use', 'equip', 'eat', 'burn', or null.
+// undefined if the game doesn't say.
+function itemAction(name) {
+  const inventory = typeof currentState === 'undefined' ? null : currentState?.player?.inventory;
+  const item = inventory?.find((i) => i.name === name);
+  if (!item || !inventory.some((i) => i.actionType)) return undefined;
+  return item.reqLocked ? null : item.actionType ?? null; // reqLocked: level too low to equip
+}
+
+// A zone row from the "map" command: " @ Old Quarry     Lv 1-5     ( 2p)  E→PLAZA ..."
+const MAP_ROW_RE = /^\s*(?:@\s*)?(\S.*?)\s{2,}.*\(\s*\d+p\)/;
+
+const RECALL_ZONE = 'askiiland plaza'; // where the scroll of recall takes you
+
+// The scrolls in your bag that go to a zone: [{ name, kind, qty }], kind being "waypoint" or "recall".
+function teleportsTo(zone) {
+  const inventory = typeof currentState === 'undefined' ? null : currentState?.player?.inventory;
+  const key = zone.toLowerCase();
+  const names = [[`waypoint: ${key}`, 'waypoint'], ...(key === RECALL_ZONE ? [['scroll of recall', 'recall']] : [])];
+  return names.map(([wanted, kind]) => {
+    const stacks = (inventory ?? []).filter((item) => item.name.toLowerCase() === wanted);
+    return { name: wanted, kind, qty: stacks.reduce((sum, item) => sum + item.qty, 0) };
+  }).filter(({ qty }) => qty > 0);
 }
 
 // Items with one of these tags can be used. buff: whetstones, lures
@@ -148,7 +214,7 @@ function readInvRow(row) {
 // ===== Saved settings =====
 
 const buddySettings = {
-  KEY: 'askiiland-buddy', // { skipConfirm: { drop: true }, collapsed: true }
+  KEY: 'askiiland-buddy', // { skipConfirm: { drop: true }, collapsed: true, skillsCollapsed: true, teleportEffect: 'name' }
   load() {
     try { return JSON.parse(localStorage.getItem(this.KEY)) ?? {}; } catch { return {}; }
   },
@@ -156,6 +222,181 @@ const buddySettings = {
     try { localStorage.setItem(this.KEY, JSON.stringify({ ...this.load(), ...changes })); } catch { /* storage blocked */ }
   },
 };
+
+// What's in the settings window. initial: what it is until you change it.
+// With choices ([value, label]) you pick one of them; without, it's on or off.
+const SETTINGS = [
+  { key: 'teleportEffect', initial: 'animated', label: 'Teleportation effect',
+    about: 'What you see when a scroll teleports you.',
+    choices: [['none', 'None'], ['name', 'Name only'], ['animated', 'Animated']] },
+  { key: 'clearOnTeleport', initial: true, label: 'Clear terminal when teleporting',
+    about: 'Empties the terminal just before you use a recall or waypoint scroll.' },
+];
+
+function settingValue(key) {
+  const { initial, choices } = SETTINGS.find((setting) => setting.key === key);
+  const saved = buddySettings.load()[key];
+  const valid = choices ? choices.some(([value]) => value === saved) : typeof saved === 'boolean';
+  return valid ? saved : initial;
+}
+
+// ===== Settings window, opened with the cog above the terminal =====
+
+(function settingsWindow() {
+  'use strict';
+
+  const logout = document.getElementById('logout-btn');
+  if (!logout) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #buddy-settings-btn svg { width: 13px; height: 13px; vertical-align: -2px; }
+    #buddy-settings .modal-box { width: min(480px, 94vw); outline: none; }
+    #buddy-settings .setting { display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      flex-wrap: wrap; width: 100%; padding: 10px 8px; border: 0; border-bottom: 1px dashed var(--border); background: none;
+      color: var(--text); font: inherit; text-align: left; }
+    #buddy-settings button.setting { flex-wrap: nowrap; cursor: pointer; }
+    #buddy-settings .setting:last-child { border-bottom: 0; }
+    #buddy-settings .setting:focus-visible { outline: 1px solid var(--green); }
+    #buddy-settings button.setting:hover { background: rgba(108, 240, 139, .06); }
+    #buddy-settings .about { display: block; color: var(--muted); font-size: 11.5px; }
+    #buddy-settings .state { flex: none; color: var(--muted); }
+    #buddy-settings [aria-checked="true"] .state { color: var(--green); font-weight: 700; }
+    #buddy-settings .choices { display: flex; flex: 1 0 100%; gap: 6px; }
+    #buddy-settings .choices label { position: relative; flex: 1; padding: 5px 4px; border: 1px solid var(--border);
+      color: var(--muted); text-align: center; cursor: pointer; }
+    #buddy-settings .choices label:hover { border-color: var(--border-bright); color: var(--text); }
+    #buddy-settings .choices input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+    #buddy-settings .choices label:has(:checked) { border-color: var(--green); background: rgba(108, 240, 139, .12);
+      color: var(--green); font-weight: 700; }
+    #buddy-settings .choices label:has(:focus-visible) { outline: 1px solid var(--green); outline-offset: 2px; }`;
+  document.head.append(style);
+
+  const cog = document.createElement('button');
+  cog.id = 'buddy-settings-btn';
+  cog.type = 'button';
+  cog.className = 'tab-btn';
+  // Drawn, as the cog character turns into a colored emoji on many devices.
+  cog.innerHTML = `[<svg viewBox="-12 -12 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+    <circle r="6" stroke-width="4"/><circle r="9.5" stroke-width="4" stroke-dasharray="3.73 3.73"/></svg>]`;
+  cog.title = 'Buddy settings';
+  cog.setAttribute('aria-label', 'Buddy settings');
+  logout.before(cog);
+
+  // The game's own window classes, so it looks like the others.
+  const modal = document.createElement('div');
+  modal.id = 'buddy-settings';
+  modal.className = 'modal-backdrop hidden';
+  modal.innerHTML = `
+    <div class="modal-box" role="dialog" tabindex="-1" aria-label="Buddy settings">
+      <div class="panel-header">
+        <span class="box-title">\u2554\u2550[ BUDDY SETTINGS ]\u2550\u2557</span>
+        <button class="tab-btn close" type="button">[X ESC]</button>
+      </div>
+      <div class="modal-body"></div>
+    </div>`;
+  document.body.append(modal);
+
+  function describe(label, about) {
+    const text = document.createElement('span');
+    const note = document.createElement('span');
+    note.className = 'about';
+    note.textContent = about;
+    text.append(label, note);
+    return text;
+  }
+
+  function switchRow({ key, label, about }) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'setting';
+    row.setAttribute('role', 'switch');
+    const state = document.createElement('span');
+    state.className = 'state';
+    row.append(describe(label, about), state);
+    const draw = () => {
+      const on = settingValue(key);
+      row.setAttribute('aria-checked', on);
+      state.textContent = on ? '[ON]' : '[OFF]';
+    };
+    row.addEventListener('click', () => {
+      buddySettings.save({ [key]: !settingValue(key) });
+      draw();
+    });
+    return { row, draw };
+  }
+
+  // Radio buttons, so the browser keeps just one on.
+  function choiceRow({ key, label, about, choices }) {
+    const row = document.createElement('div');
+    row.className = 'setting';
+    const group = document.createElement('div');
+    group.className = 'choices';
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', label);
+    const inputs = choices.map(([value, name]) => {
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = `buddy-${key}`;
+      input.value = value;
+      input.addEventListener('change', () => buddySettings.save({ [key]: value }));
+      const button = document.createElement('label');
+      button.append(input, name);
+      group.append(button);
+      return input;
+    });
+    row.append(describe(label, about), group);
+    const draw = () => inputs.forEach((input) => { input.checked = input.value === settingValue(key); });
+    return { row, draw };
+  }
+
+  const rows = SETTINGS.map((setting) => (setting.choices ? choiceRow : switchRow)(setting));
+  modal.querySelector('.modal-body').append(...rows.map(({ row }) => row));
+
+  const close = () => {
+    modal.classList.add('hidden');
+    // Back to typing, like the game's windows. Not on phones: it opens the keyboard.
+    if (matchMedia('(hover: hover)').matches) document.getElementById('cmd-input')?.focus();
+  };
+  cog.addEventListener('click', () => {
+    rows.forEach(({ draw }) => draw());
+    modal.classList.remove('hidden');
+    modal.querySelector('.modal-box').focus(); // Tab then goes through the settings
+  });
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal || e.target.closest('.close')) close();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !modal.classList.contains('hidden')) close();
+  });
+})();
+
+// ===== "collapse" button: a small pill, filled while it's on =====
+
+function collapseButton(title, on, onToggle) {
+  if (!document.getElementById('buddy-pill-style')) {
+    const style = document.createElement('style');
+    style.id = 'buddy-pill-style';
+    style.textContent = `
+      .buddy-pill { --pill: #4fae69; flex: none; padding: 0 5px; border: 1px solid var(--pill); border-radius: 5px;
+        background: none; color: var(--pill); font: inherit; font-size: 11.5px; line-height: 1.4; letter-spacing: normal;
+        cursor: pointer; }
+      .buddy-pill[aria-pressed="true"] { background: var(--pill); color: var(--bg); }`;
+    document.head.append(style);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'buddy-pill';
+  button.textContent = 'collapse';
+  button.title = title;
+  button.setAttribute('aria-pressed', on);
+  button.addEventListener('click', () => {
+    on = !on;
+    button.setAttribute('aria-pressed', on);
+    onToggle(on);
+  });
+  return button;
+}
 
 // ===== Whole screen flash with a quick fade =====
 
@@ -188,6 +429,7 @@ const buddyToasts = (function toasts() {
     @media (max-width: 980px) {
       #buddy-toasts { bottom: calc(68px + var(--buddy-bar, 0px)); } /* above the tab bar */
       #app[data-tab="terminal"] #buddy-toasts { bottom: calc(122px + var(--buddy-bar, 0px)); }
+      #app[data-tab="player"] #buddy-toasts { bottom: calc(134px + var(--buddy-bar, 0px)); } /* above the item line */
     }
     #buddy-toasts button { flex: none; display: flex; justify-content: space-between; gap: 10px;
       max-width: min(340px, 86vw); max-height: 30vh; overflow: hidden; padding: 8px 12px;
@@ -515,6 +757,9 @@ const buddyToasts = (function toasts() {
   const EQUIP_RE = /\b(\w*sword|\w*axe|rod|dagger|bow|armou?r|helm|helmet|shield|\w*mail|platebody|platelegs|boots|gloves)\b/i;
 
   function primaryActions(name) {
+    const action = itemAction(name);
+    if (action) return [run(action[0].toUpperCase() + action.slice(1), `${action} ${name}`)];
+    if (action === null) return [];
     const tags = itemTags(name);
     const is = (list, re) => (tags ? tags.some((t) => list.includes(t)) : re.test(name));
     if (is(USE_TAGS, USE_RE)) return [run('Use', `use ${name}`)];
@@ -557,12 +802,48 @@ const buddyToasts = (function toasts() {
     dialog.showModal();
   }
 
+  // ---- "All" for crafting: the most that will work, given what's in the bag ----
+
+  let recipes = null; // [{ name, outputQty, inputs: [{ name, qty }] }], the game's own list
+  fetch('/recipes.json').then((res) => res.json()).then((list) => { recipes = list; }).catch(() => {});
+
+  const inventory = () => (typeof currentState === 'undefined' ? null : currentState?.player?.inventory) ?? [];
+  const countOf = (name) => inventory().reduce((sum, item) => sum + (item.name === name ? item.qty : 0), 0);
+
+  // { max, why }, or null if the recipe isn't known. why: what's missing when max is 0.
+  function maxCraft(name) {
+    const recipe = recipes?.find((r) => r.name.toLowerCase() === name.toLowerCase());
+    if (!recipe) return null;
+    const short = recipe.inputs.find((i) => countOf(i.name) < i.qty);
+    if (short) return { max: 0, why: `need ${short.qty} ${short.name}` };
+    const max = Math.min(
+      ...recipe.inputs.map((i) => Math.floor(countOf(i.name) / i.qty)),
+      Math.floor(roomFor(recipe.name) / (recipe.outputQty || 1)),
+    );
+    return { max, why: 'no bag space' };
+  }
+
+  // For anything that's made from something, or used to make something.
+  const inRecipes = (name) => recipes?.some((r) => r.name === name || r.inputs.some((i) => i.name === name));
+  const craftSearchRow = (name) => ['Craft\u2026', () => document.dispatchEvent(new CustomEvent('buddy:craft', { detail: name }))];
+
+  function craftAllRow(verb, name) {
+    const limit = maxCraft(name);
+    if (!limit) return ['All', () => send(`${verb} ${name} all`)];
+    if (!limit.max) return [`All (${limit.why})`, null];
+    // Worked out on click, as the bag may have changed since.
+    return ['All', () => send(`${verb} ${name} ${maxCraft(name).max || 1}`)];
+  }
+
   // Drop > 1, 5, 10, X..., All
-  const amountMenu = (label, verb, name) => [label, [
+  const amounts = (label, verb, name, allRow) => [label, [
     ...[1, 5, 10].map((n) => run(String(n), `${verb} ${name} ${n}`)),
     pretype('X...', `${verb} ${name} `),
-    ['All', () => confirmAll(label, verb, name)],
+    allRow,
   ]];
+  const amountMenu = (label, verb, name) => amounts(label, verb, name,
+    ['All', () => confirmAll(label, verb, name)]);
+  const craftMenu = (label, verb, name) => amounts(label, verb, name, craftAllRow(verb, name));
 
   // "iron ore" -> "iron bar". Ores whose bar has another name go in BAR_FOR.
   const BAR_FOR = { copper: 'bronze', tin: 'bronze' };
@@ -570,6 +851,10 @@ const buddyToasts = (function toasts() {
     const metal = name.match(/^(.+) ore$/i)?.[1].toLowerCase();
     return metal && `${BAR_FOR[metal] ?? metal} bar`;
   }
+
+  // "raw trout" -> "cooked trout", by the recipe that takes only that, as names can
+  // differ ("raw abyssal eel" makes "cooked eel"). Dishes with more in them are under Craft.
+  const cookedFrom = (name) => recipes?.find((r) => r.station === 'fire' && r.inputs.length === 1 && r.inputs[0].name === name)?.name;
 
   // Smith > Sword (3 bars ea.) > 1, 5, 10, X..., All
   // [label, item in the command, bars each], the same for every metal.
@@ -582,7 +867,7 @@ const buddyToasts = (function toasts() {
   ];
   function smithMenu(name) {
     const metal = name.match(/^(.+) bar$/i)?.[1].toLowerCase();
-    return metal && ['Smith', SMITHABLE.map(([label, item, bars]) => amountMenu(
+    return metal && ['Smith', SMITHABLE.map(([label, item, bars]) => craftMenu(
       `${label} (${bars} bar${bars === 1 ? '' : 's'} ea.)`, 'smith', `${metal} ${item}`))];
   }
 
@@ -595,9 +880,6 @@ const buddyToasts = (function toasts() {
     fill(name),
   ];
 
-  // A zone row from the "map" command: " @ Old Quarry     Lv 1-5     ( 2p)  E→PLAZA ..."
-  const MAP_ROW_RE = /^\s*(?:@\s*)?(\S.*?)\s{2,}.*\(\s*\d+p\)/;
-
   // The text line under the cursor, as one log entry may hold the whole map.
   function lineAt(el, x, y) {
     const text = el.textContent;
@@ -607,8 +889,12 @@ const buddyToasts = (function toasts() {
     const node = pos?.offsetNode ?? range?.startContainer;
     const offset = pos?.offset ?? range?.startOffset;
     if (node?.nodeType !== 3 || !el.contains(node)) return '';
-    const start = offset ? node.data.lastIndexOf('\n', offset - 1) + 1 : 0;
-    return node.data.slice(start).split('\n')[0];
+    const before = document.createRange();
+    before.setStart(el, 0);
+    before.setEnd(node, offset);
+    const at = before.toString().length;
+    const start = at ? text.lastIndexOf('\n', at - 1) + 1 : 0;
+    return text.slice(start).split('\n')[0];
   }
 
   // ---- What can be right-clicked: selector -> { title, actions } ----
@@ -620,13 +906,16 @@ const buddyToasts = (function toasts() {
       const atWell = WELLS.includes(roomName()) && !/glyph/i.test(name);
       const bar = barFrom(name);
       const smith = smithMenu(name);
+      const cooked = cookedFrom(name);
       const inTown = !plaza.classList.contains('hidden');
       return {
         title: name,
         actions: [
           ...primaryActions(name),
-          ...(bar ? [amountMenu('Smelt', 'smith', bar)] : []), // the amount is in bars
+          ...(bar ? [craftMenu('Smelt', 'smith', bar)] : []), // the amount is in bars
           ...(smith ? [smith] : []),
+          ...(cooked ? [craftMenu('Cook', 'cook', cooked)] : []),
+          ...(inRecipes(name) ? [craftSearchRow(name)] : []),
           inspect,
           ...(atWell ? [amountMenu('Offer', 'offer', name)] : []),
           ...(inTown ? [amountMenu('Deposit', 'deposit', name)] : []),
@@ -661,7 +950,10 @@ const buddyToasts = (function toasts() {
       const zone = lineAt(el, e.clientX, e.clientY).match(MAP_ROW_RE)?.[1];
       if (!zone) return null;
       if (zone.toLowerCase() === roomName()) return { title: `${zone} (you are here)`, actions: [] };
-      return { title: zone, actions: [run('Travel here', `move ${zone.toLowerCase()}`)] };
+      return { title: zone, actions: [
+        ...teleportsTo(zone).map(({ name, kind, qty }) => run(`Teleport (${kind} x${qty})`, `use ${name}`)),
+        run('Travel here', `move ${zone.toLowerCase()}`),
+      ] };
     },
     // "Nodes: iron[Lv1], coal[Lv5:2]" or "Foes: ..."
     '#room-meta > div': (div) => {
@@ -699,7 +991,8 @@ const buddyToasts = (function toasts() {
     .actx.inline { max-height: 100vh; overflow-y: auto; }
     .actx.inline .actx-row.open > .actx-sub { position: static; width: auto; border: 0; padding: 0 0 4px 16px; }
     .actx-row.open > button { background: #1c3a28; color: #6cf08b; }
-    .actx button:hover, .actx button:focus { background: #1c3a28; color: #6cf08b; outline: none; }`;
+    .actx button:disabled { color: #5c7c66; cursor: default; white-space: nowrap; }
+    .actx button:not(:disabled):hover, .actx button:focus { background: #1c3a28; color: #6cf08b; outline: none; }`;
   document.head.append(style);
 
   let menu = null;
@@ -773,6 +1066,7 @@ const buddyToasts = (function toasts() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = label;
+    btn.disabled = action === null;
     row.append(btn);
 
     if (Array.isArray(action)) {
@@ -786,7 +1080,7 @@ const buddyToasts = (function toasts() {
         if (menu.classList.contains('inline') && row.classList.contains('open')) row.classList.remove('open');
         else openRow(row);
       });
-    } else {
+    } else if (action) {
       btn.addEventListener('click', () => { close(); action(); });
     }
     return row;
@@ -808,6 +1102,7 @@ const buddyToasts = (function toasts() {
     // (phones) they unfold inside the menu, on tap.
     const { left, right } = menu.getBoundingClientRect();
     const room = SUB_WIDTH * depthOf(actions);
+    if (!room) menu.classList.add('inline'); // lets a long list scroll
     if (right + room > innerWidth) {
       menu.classList.add(left >= room ? 'left' : 'inline');
       if (left < room) return;
@@ -833,6 +1128,16 @@ const buddyToasts = (function toasts() {
       mark(el, selector, describe, info.title);
       return;
     }
+  });
+
+  // For the other features: { title, actions, above }, above being the button it belongs to.
+  document.addEventListener('buddy:menu', ({ detail }) => {
+    close();
+    const { right, top } = detail.above.getBoundingClientRect();
+    open(detail, 0, 0);
+    menu.style.left = `${right - menu.offsetWidth}px`;
+    menu.style.top = `${top - menu.offsetHeight - 4}px`;
+    clampToScreen();
   });
 
   document.addEventListener('mousedown', (e) => { if (!menu?.contains(e.target)) close(); });
@@ -1041,8 +1346,17 @@ const buddyToasts = (function toasts() {
 
   if (!document.getElementById('inv-list')) return;
   const style = document.createElement('style');
-  // Room for the scrollbar, which otherwise covers the item counts.
-  style.textContent = '#inv-list, #equip-list { padding-right: 14px; }';
+  style.textContent = `
+    /* Room for the scrollbar, which otherwise covers the item counts. */
+    #inv-list, #equip-list { padding-right: 14px; }
+    /* In a short window, scroll the panel rather than squeeze the inventory out. */
+    @media (min-width: 981px) {
+      .col-left { overflow-y: auto; }
+      .col-left > .inv-block { flex: 1 0 250px; }
+    }
+    /* The terminal's header buttons wrap instead of pushing the right column off the screen. */
+    .layout > .panel { min-width: 0; }
+    .col-center .header-right { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }`;
   document.head.append(style);
 })();
 
@@ -1113,15 +1427,17 @@ const buddyToasts = (function toasts() {
   if (!skillsList || !buddyToasts) return;
 
   const WARN_SEC = 30;
-  // Bronze only works up to +1, iron up to +2 and so on, so the bonus says
-  // which one keeps it going: "Whetstone +5 min" -> obsidian
-  const METALS = ['bronze', 'iron', 'mithril', 'adamant', 'obsidian', 'runite'];
+  // The bonus is the whetstone's tier, and only the same tier adds time:
+  // "Whetstone +5 ..." -> obsidian
+  const METALS = ['bronze', 'iron', 'mithril', 'adamant', 'obsidian', 'runite', 'aetherium', 'celestite'];
 
   let close = null;  // closes the notification
   let warned = false; // once per countdown
 
+  const bonusOf = (label) => Number(label.match(/\+(\d+)/)?.[1]);
+
   function whetstoneFor(label) {
-    const metal = METALS[Number(label.match(/\+(\d+)/)?.[1]) - 1];
+    const metal = METALS[bonusOf(label) - 1];
     return metal ? `${metal} whetstone` : null;
   }
 
@@ -1129,7 +1445,7 @@ const buddyToasts = (function toasts() {
     const name = whetstoneFor(label);
     if (!name) return;
     screenFlash('#5fe3f0');
-    const text = `${label.replace(/\s*min$/i, '')} is running out!`; // "Whetstone +5 min"
+    const text = `Whetstone +${bonusOf(label)} is running out!`;
     if (!inventory.some((item) => item.name === name)) {
       buddyToasts.show(`${text} No ${name} left.`, 'log-line');
       return;
@@ -1161,13 +1477,21 @@ const buddyToasts = (function toasts() {
   update();
 })();
 
-// ===== Purple swirl when a scroll teleports you =====
+// ===== Teleporting: start with a clear terminal, and a purple swirl on arrival =====
 
 (function teleportSwirl() {
   'use strict';
 
   const log = document.getElementById('terminal-log');
   if (!log) return;
+
+  // Every command goes through this form, typed or not. Runs before the game sends
+  // it, and does the same as its "clear" command.
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'cmd-form' || !settingValue('clearOnTeleport')) return;
+    const cmd = document.getElementById('cmd-input')?.value ?? '';
+    if (/^\s*use\s.*\b(recall|waypoint)\b/i.test(cmd)) log.replaceChildren();
+  }, true);
 
   const SWIRL_MS = 1000;
   const NAME_MS = 2000; // the place's name outlasts the swirl
@@ -1225,10 +1549,7 @@ const buddyToasts = (function toasts() {
     ctx.fillRect(-size / 2, -size / 2, size, size);
   }
 
-  function swirl(place) {
-    document.getElementById('buddy-swirl')?.remove();
-    const overlay = document.createElement('div');
-    overlay.id = 'buddy-swirl';
+  function addSwirl(overlay, name) {
     const vortex = document.createElement('div');
     vortex.className = 'vortex';
     const back = document.createElement('canvas');
@@ -1237,27 +1558,35 @@ const buddyToasts = (function toasts() {
     glow.className = 'glow';
     drawSpiral(back, 5, 1.1, ['#6d28d9', '#4c1d95']);
     drawSpiral(front, 4, 1.6, ['#a855f7', '#d0a2f7', '#9333ea', '#e9d5ff']);
-    const name = document.createElement('div');
-    name.className = 'place';
-    name.textContent = place;
     vortex.append(back, front, glow);
-    overlay.append(vortex, name);
-    document.body.append(overlay);
+    overlay.prepend(vortex); // behind the name
 
     const timing = { duration: SWIRL_MS, fill: 'both' };
     const peak = SWIRL_OPACITY;
     vortex.animate({ opacity: [0, peak, peak, 0], offset: [0, 0.2, 0.45, 1] }, timing);
-    name.animate({ opacity: [0, 1, 1, 0], offset: [0, 0.12, 0.65, 1] }, { ...timing, duration: NAME_MS });
     // No spinning or zooming for people who turned motion off on their device.
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const spin = (el, degrees, from, to) => el.animate(
-        { transform: [`scale(${from}) rotate(0deg)`, `scale(${to}) rotate(${degrees}deg)`] },
-        { ...timing, easing: 'ease-out' },
-      );
-      spin(back, -50, 0.95, 1.1);
-      spin(front, -100, 0.85, 1.15);
-      name.animate({ transform: ['scale(.92)', 'scale(1)'] }, { ...timing, duration: 300, easing: 'ease-out' });
-    }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const spin = (el, degrees, from, to) => el.animate(
+      { transform: [`scale(${from}) rotate(0deg)`, `scale(${to}) rotate(${degrees}deg)`] },
+      { ...timing, easing: 'ease-out' },
+    );
+    spin(back, -50, 0.95, 1.1);
+    spin(front, -100, 0.85, 1.15);
+    name.animate({ transform: ['scale(.92)', 'scale(1)'] }, { ...timing, duration: 300, easing: 'ease-out' });
+  }
+
+  function showArrival(place, animated) {
+    document.getElementById('buddy-swirl')?.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'buddy-swirl';
+    const name = document.createElement('div');
+    name.className = 'place';
+    name.textContent = place;
+    overlay.append(name);
+    document.body.append(overlay);
+
+    name.animate({ opacity: [0, 1, 1, 0], offset: [0, 0.12, 0.65, 1] }, { duration: NAME_MS, fill: 'both' });
+    if (animated) addSwirl(overlay, name);
     setTimeout(() => overlay.remove(), NAME_MS);
   }
 
@@ -1265,9 +1594,53 @@ const buddyToasts = (function toasts() {
     for (const line of records.flatMap((r) => [...r.addedNodes])) {
       const text = line.textContent.trim();
       const place = TELEPORT_RES.map((re) => text.match(re)?.[1]).find(Boolean);
-      if (place) swirl(place);
+      const effect = settingValue('teleportEffect');
+      if (place && effect !== 'none') showArrival(place, effect === 'animated');
     }
   }).observe(log, { childList: true });
+})();
+
+// ===== Zones you can teleport to, in purple on the map =====
+
+(function mapTeleports() {
+  'use strict';
+
+  const log = document.getElementById('terminal-log');
+  const inventory = document.getElementById('inv-list');
+  if (!log || !inventory) return;
+
+  const style = document.createElement('style');
+  style.textContent = '.buddy-zone.can-teleport { color: #d0a2f7; font-weight: 700; }';
+  document.head.append(style);
+
+  const colorZone = (el) => el.classList.toggle('can-teleport', teleportsTo(el.textContent).length > 0);
+
+  // Puts each zone name in its own element. The whole map may be one message.
+  function wrapZones(entry) {
+    if (entry.childNodes.length !== 1 || entry.firstChild.nodeType !== 3) return;
+    const parts = [];
+    let found = false;
+    for (const line of entry.textContent.split(/(?<=\n)/)) {
+      const zone = line.match(MAP_ROW_RE)?.[1];
+      if (!zone) { parts.push(line); continue; }
+      found = true;
+      const at = line.indexOf(zone);
+      const el = document.createElement('span');
+      el.className = 'buddy-zone';
+      el.textContent = zone;
+      colorZone(el);
+      parts.push(line.slice(0, at), el, line.slice(at + zone.length));
+    }
+    if (found) entry.replaceChildren(...parts);
+  }
+
+  new MutationObserver((records) => {
+    records.flatMap((r) => [...r.addedNodes]).filter((node) => node.nodeType === 1).forEach(wrapZones);
+  }).observe(log, { childList: true });
+  [...log.children].forEach(wrapZones);
+
+  // Follows your bag: the game redraws it with every update.
+  new MutationObserver(() => log.querySelectorAll('.buddy-zone').forEach(colorZone)).observe(inventory, { childList: true });
 })();
 
 // ===== Skill icons =====
@@ -1294,6 +1667,53 @@ const buddyToasts = (function toasts() {
   // The game redraws the rows every second.
   new MutationObserver(addIcons).observe(skillsList, { childList: true });
   addIcons();
+})();
+
+// ===== Collapsed skills: icon, bar and level on one line, XP/h below =====
+
+(function collapseSkills() {
+  'use strict';
+
+  const list = document.getElementById('skills-list');
+  const title = list?.closest('.sub-block')?.querySelector('.sub-title > span');
+  if (!title) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .buddy-short-skills { gap: 6px; }
+    .buddy-short-skills .skill-row { flex-flow: row wrap; align-items: center; gap: 0 4px; }
+    .buddy-short-skills .skill-top { display: contents; }
+    .buddy-short-skills .skill-lvl { order: 1; margin-left: auto; }
+    .buddy-short-skills .buddy-to-next { display: none; }
+    .buddy-short-skills .axp-rate { order: 2; flex-basis: 100%; padding-left: 29px; } /* own line, under the bar */
+    /* Hides the name but not the icon. A skill without an icon keeps its name. */
+    .buddy-short-skills .skill-top > span:has(.buddy-icon) { font-size: 0; }
+    .buddy-short-skills .buddy-icon { font-size: 14px; }`;
+  document.head.append(style);
+
+  const apply = (on) => list.classList.toggle('buddy-short-skills', on);
+  const collapsed = Boolean(buddySettings.load().skillsCollapsed);
+  title.after(collapseButton('Show each skill on one line', collapsed, (on) => {
+    buddySettings.save({ skillsCollapsed: on });
+    apply(on);
+  }));
+  apply(collapsed);
+
+  // "[bar] 7000 xp to next": put the end in its own element, so it can be hidden.
+  function splitBars() {
+    for (const bar of list.querySelectorAll('.skill-bar')) {
+      const text = bar.textContent;
+      const at = text.indexOf(']') + 1;
+      if (!at || bar.querySelector('.buddy-to-next')) continue;
+      const rest = document.createElement('span');
+      rest.className = 'buddy-to-next';
+      rest.textContent = text.slice(at);
+      bar.replaceChildren(text.slice(0, at), rest);
+    }
+  }
+  // The game redraws the rows every second.
+  new MutationObserver(splitBars).observe(list, { childList: true });
+  splitBars();
 })();
 
 // ===== Buddy version in the welcome message =====
@@ -1416,24 +1836,279 @@ const buddyToasts = (function toasts() {
   sort();
 })();
 
-// ===== Item colors in the inventory =====
+// ===== Item colors in the inventory, bank, market and stall =====
 
 (function itemColors() {
   'use strict';
 
-  const list = document.getElementById('inv-list');
-  if (!list) return;
+  // The game redraws both every second.
+  function colorItems(container, selector) {
+    if (!container) return;
+    const paint = () => {
+      for (const label of container.querySelectorAll(selector)) {
+        paintItem(label, label.textContent.replace(/^·\s*/, '').trim());
+      }
+    };
+    new MutationObserver(paint).observe(container, { childList: true });
+    paint();
+  }
 
-  function colorItems() {
-    for (const label of list.querySelectorAll('.inv-row > span:first-child')) {
-      const name = label.textContent.replace(/^·\s*/, '').trim();
-      paintItem(label, name);
+  colorItems(document.getElementById('inv-list'), '.inv-row > span:first-child');
+  colorItems(document.getElementById('modal-body'), 
+    '.bank-item-name, .ascii-table tbody td:first-child'); // bank and bag, market and stall
+})();
+
+// ===== Crafting window: a search field, and filters instead of tabs =====
+
+(function craftSearch() {
+  'use strict';
+
+  const modal = document.getElementById('craft-modal');
+  const tabs = document.getElementById('craft-tabs');
+  const body = document.getElementById('craft-body');
+  if (!modal || !tabs || !body) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .craft-mats strong { color: var(--text); }
+    #buddy-craft-search { flex: 1; min-width: 0; border: 0; background: none; color: var(--green); font: inherit; outline: none; }`;
+  document.head.append(style);
+
+  const input = document.createElement('input');
+  input.id = 'buddy-craft-search';
+  input.type = 'text';
+  input.placeholder = 'search item or ingredient...';
+  input.autocomplete = 'off';
+  const row = document.createElement('div');
+  row.className = 'modal-search-row'; // same look as the market's
+  const prompt = document.createElement('span');
+  prompt.className = 'prompt-glyph';
+  prompt.textContent = '>';
+  row.append(prompt, input);
+  tabs.before(row);
+
+  const filters = new Set();   // labels of the buttons that are on, like "[SMITH]"; none means everything
+  let fromStation = false;     // opened at an anvil or fire: start with its filter on
+  let collecting = false;      // while we go through the game's tabs ourselves
+
+  // "0/2 iron ore + 1/1 volcanic flux": the matching ones in bold. Says if there were any.
+  function markIngredients(mats, matches) {
+    let any = false;
+    const parts = (mats?.textContent ?? '').split(' + ').flatMap((text, i) => {
+      const hit = matches(text.replace(/^\d+\/\d+\s*/, ''));
+      any ||= hit;
+      const part = hit ? document.createElement('strong') : text;
+      if (hit) part.textContent = text;
+      return i ? [' + ', part] : [part];
+    });
+    if (any) mats.replaceChildren(...parts);
+    return any;
+  }
+
+  // The game only draws one tab, so open each one in turn and take its rows.
+  function allRows() {
+    const rows = []; // { el, tab }
+    collecting = true;
+    for (let i = 0; i < tabs.children.length; i++) {
+      tabs.children[i].click(); // redraws the tabs too
+      const tab = tabs.children[i].textContent;
+      for (const el of body.querySelectorAll('.craft-row')) rows.push({ el, tab });
+    }
+    collecting = false;
+    return rows;
+  }
+
+  function show() {
+    if (!body.querySelector('.craft-row')) return; // still loading
+    if (fromStation) {
+      fromStation = false;
+      const open = tabs.querySelector('.active')?.textContent;
+      if (open) filters.add(open);
+    }
+    const wanted = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = (text) => wanted.every((word) => text.toLowerCase().includes(word));
+    // All the words must be in the same place, or "iron bar" would find "ironwood log + obsidian bar".
+    const named = (el) => matches(el.querySelector('.craft-info > span')?.firstChild?.textContent ?? '');
+    const details = (el) => matches(el.querySelector('.craft-info .muted')?.textContent ?? ''); // "Lv 10, Anvil"
+    const found = allRows()
+      .filter(({ tab }) => !filters.size || filters.has(tab))
+      .map(({ el }) => el)
+      .filter((el) => {
+        const uses = !wanted.length || markIngredients(el.querySelector('.craft-mats'), matches);
+        return uses || named(el) || details(el);
+      });
+    // Things with that name first, then things made from it.
+    found.sort((a, b) => named(b) - named(a));
+
+    for (const tab of tabs.children) {
+      const on = filters.has(tab.textContent);
+      tab.classList.toggle('active', on);
+      tab.setAttribute('aria-pressed', on);
+    }
+    if (found.length) {
+      body.replaceChildren(...found);
+    } else {
+      const none = document.createElement('div');
+      none.className = 'muted';
+      none.textContent = 'No matching recipes.';
+      body.replaceChildren(none);
     }
   }
 
-  // The game redraws the list every second.
-  new MutationObserver(colorItems).observe(list, { childList: true });
-  colorItems();
+  const observer = new MutationObserver(update); // the game redraws the list with every update
+  function update() {
+    show();
+    observer.takeRecords(); // our own changes
+  }
+  observer.observe(body, { childList: true });
+
+  function changed() {
+    collecting = true;
+    tabs.firstElementChild?.click(); // back to a list drawn by the game, in case ours was empty
+    collecting = false;
+    update();
+    body.scrollTop = 0;
+  }
+  input.addEventListener('input', changed);
+
+  tabs.addEventListener('click', (e) => {
+    const tab = e.target.closest('button');
+    if (collecting || !tab) return;
+    e.stopPropagation(); // a filter, not a tab
+    const label = tab.textContent;
+    if (!filters.delete(label)) filters.add(label);
+    queueMicrotask(changed); // after this click: click() does nothing on a button already being clicked
+  }, true);
+
+  // From the right-click menu: open with an item already searched for.
+  document.addEventListener('buddy:craft', ({ detail }) => {
+    document.getElementById('open-craft-btn')?.click();
+    input.value = detail;
+    if (body.querySelector('.craft-row')) changed(); // else once the recipes have loaded
+  });
+
+  // [CRAFT] or [KILN] among the room's buttons, which Buddy's bar presses too.
+  document.getElementById('room-quick-actions')?.addEventListener('click', (e) => {
+    fromStation = /CRAFT|KILN/.test(e.target.closest('button')?.textContent ?? '');
+  }, true);
+
+  let wasOpen = false;
+  new MutationObserver(() => {
+    const isOpen = !modal.classList.contains('hidden');
+    if (isOpen === wasOpen) return;
+    wasOpen = isOpen;
+    if (!isOpen) {
+      input.value = '';
+      filters.clear();
+      fromStation = false;
+    } else if (matchMedia('(hover: hover)').matches) {
+      input.focus(); // not on phones: it opens the keyboard
+    }
+  }).observe(modal, { attributeFilter: ['class'] });
+})();
+
+// ===== Bank buttons: 10, 1, X, ALL, and withdrawing ALL takes what fits =====
+
+(function bankButtons() {
+  'use strict';
+
+  const body = document.getElementById('modal-body');
+  if (!body) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .bank-pane { min-width: 0; } /* a long name must not push the buttons off the screen */
+    @media (max-width: 980px) {
+      .bank-item-name { white-space: normal; }
+      .bank-btn-group .mini-btn { margin-left: 0; }
+    }
+    .buddy-amount p { margin-top: 0; }
+    .buddy-amount input { box-sizing: border-box; width: 100%; margin-bottom: 14px; padding: 7px 10px;
+      border: 1px solid #3c7a50; background: #060a08; color: #6cf08b; font: inherit; }
+    .buddy-amount .yes { border-color: #6cf08b; color: #6cf08b; }`;
+  document.head.append(style);
+
+  const send = (cmd) => document.dispatchEvent(new CustomEvent('buddy:send', { detail: cmd }));
+  const total = (items, name) => (items ?? []).reduce((sum, item) => sum + (item.name === name ? item.qty : 0), 0);
+  const stored = (name) => total(currentState?.player?.bank, name);
+  const noRoom = (name) => buddyToasts?.show(`No room for ${name} in your bag.`, 'log-line');
+
+  // The most you can move right now.
+  const most = (verb, name) => (verb === 'withdraw'
+    ? Math.min(stored(name), roomFor(name))
+    : total(currentState?.player?.inventory, name));
+
+  function askAmount(verb, name) {
+    const max = most(verb, name);
+    if (!max) {
+      if (verb === 'withdraw' && stored(name)) noRoom(name);
+      return;
+    }
+    const dialog = document.createElement('dialog');
+    dialog.className = 'buddy-confirm buddy-amount';
+    dialog.innerHTML = `
+      <form>
+        <p></p>
+        <input type="number" inputmode="numeric" min="1" step="1" required autofocus>
+        <div><button type="button" class="no">Cancel</button><button type="submit" class="yes"></button></div>
+      </form>`;
+    const label = verb === 'withdraw' ? 'Withdraw' : 'Deposit';
+    const input = dialog.querySelector('input');
+    dialog.querySelector('p').textContent = `${label} how many ${name}?`;
+    dialog.querySelector('.yes').textContent = label;
+    input.placeholder = `up to ${max}`;
+    input.setAttribute('aria-label', 'Amount');
+    const dismiss = () => { dialog.close(); dialog.remove(); };
+    dialog.querySelector('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const amount = Math.min(Number(input.value), most(verb, name)); // things may have moved since
+      dismiss();
+      if (amount > 0) send(`${verb} ${name} ${amount}`);
+      else if (verb === 'withdraw' && stored(name)) noRoom(name);
+    });
+    dialog.querySelector('.no').addEventListener('click', dismiss);
+    dialog.addEventListener('keydown', (e) => e.stopPropagation()); // Esc closes only this, not the bank
+    dialog.addEventListener('cancel', dismiss); // Esc
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  // The game draws 1, 10, ALL, and leaves out 10 and ALL when there are too few.
+  // With 10 first and the others always there, every column lines up.
+  function arrange(group) {
+    const buttons = [...group.querySelectorAll('button')];
+    const one = buttons.find((b) => /^[-+]1$/.test(b.textContent));
+    const [, label, name] = one?.title.match(/^(Withdraw|Deposit) [-+]1 (.+)$/) ?? [];
+    if (!name) return;
+    const verb = label.toLowerCase();
+    const make = (text, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-btn';
+      b.textContent = text;
+      b.title = `${label} ${text} ${name}`;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    const ten = buttons.find((b) => /^[-+]10$/.test(b.textContent));
+    const all = buttons.find((b) => b.textContent === 'ALL') ?? make('ALL', () => send(`${verb} ${name} all`));
+    group.replaceChildren(...(ten ? [ten] : []), one, make('X', () => askAmount(verb, name)), all);
+  }
+
+  const arrangeAll = () => body.querySelectorAll('.bank-btn-group').forEach(arrange);
+  new MutationObserver(arrangeAll).observe(body, { childList: true }); // redrawn with every update
+  arrangeAll();
+
+  // Runs before the game's own click, which sends "withdraw X all".
+  body.addEventListener('click', (e) => {
+    const name = e.target.closest('.bank-btn-group button')?.title.match(/^Withdraw ALL (.+)$/)?.[1];
+    if (!name || !stored(name)) return;
+    const room = roomFor(name);
+    if (room >= stored(name)) return; // it all fits: the button's own click does it
+    e.stopPropagation();
+    if (room) send(`withdraw ${name} ${room}`);
+    else noRoom(name);
+  }, true);
 })();
 
 // ===== Full stacks in yellow, and a button to collapse stacks =====
@@ -1452,10 +2127,7 @@ const buddyToasts = (function toasts() {
   style.textContent = `
     .buddy-merged { display: none !important; }
     .buddy-stacks { color: var(--muted); font-size: 12px; }
-    #buddy-collapse { --pill: #4fae69; align-self: flex-start; margin-bottom: 9px; padding: 0 5px;
-      border: 1px solid var(--pill); border-radius: 5px; background: none; color: var(--pill);
-      font: inherit; font-size: 11.5px; line-height: 1.4; cursor: pointer; }
-    #buddy-collapse[aria-pressed="true"] { background: var(--pill); color: var(--bg); }`;
+    #buddy-collapse { align-self: flex-start; margin-bottom: 9px; }`;
   document.head.append(style);
 
   // [10, 10, 10, 10, 10, 3] -> "(5 * 10 + 3)"
@@ -1497,18 +2169,12 @@ const buddyToasts = (function toasts() {
     }
   }
 
-  const button = document.createElement('button');
-  button.id = 'buddy-collapse';
-  button.type = 'button';
-  button.textContent = 'collapse';
-  button.title = 'Combine stacks of the same item';
-  button.setAttribute('aria-pressed', collapsed);
-  button.addEventListener('click', () => {
-    collapsed = !collapsed;
-    button.setAttribute('aria-pressed', collapsed);
+  const button = collapseButton('Combine stacks of the same item', collapsed, (on) => {
+    collapsed = on;
     buddySettings.save({ collapsed });
     render();
   });
+  button.id = 'buddy-collapse';
   header.after(button);
 
   // Only for the bag, not the EQUIP tab.
@@ -1583,6 +2249,154 @@ const buddyToasts = (function toasts() {
   new MutationObserver(update).observe(list, { childList: true });
 })();
 
+// ===== Click an item to use, eat, equip or burn it =====
+
+// Replaces the game's buttons on each row. A line under the list says what a
+// click will do. By touch, the first tap selects and the second one does it.
+(function clickItems() {
+  'use strict';
+
+  const list = document.getElementById('inv-list');
+  const block = list?.closest('.inv-block');
+  if (!block) return;
+
+  const DESELECT_MS = 8000; // so an old selection can't turn a tap into an action
+  const SHIFT_MS = 500;     // ignore clicks this soon after another item slid under the mouse
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #inv-list .inv-act-btn, #inv-list .inv-req-lock { display: none; }
+    #inv-list .buddy-selected { background: rgba(242, 190, 99, .16); }
+    #buddy-item-line { flex: none; margin-top: 8px; padding: 4px 8px; border: 1px solid var(--border-bright);
+      background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.5; text-align: left;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #buddy-item-line strong { color: var(--amber); }
+    #buddy-item-line .muted { color: var(--muted); }
+    #buddy-item-line { position: sticky; bottom: 6px; z-index: 1; } /* for when the whole panel scrolls */
+    @media (max-width: 980px) { #buddy-item-line { min-height: 38px; } }`;
+  document.head.append(style);
+
+  const line = document.createElement('button');
+  line.id = 'buddy-item-line';
+  line.type = 'button';
+  line.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor in the command box
+  block.append(line);
+
+  let mouse = null;     // { x, y } while the mouse is over the list
+  let hovered = null;   // name of the item under the mouse
+  let shiftedAt = 0;    // when a redraw last put another item under the mouse
+  let selected = null;  // tapped item: { name, index } among the rows with that name
+  let deselectTimer = 0;
+  let touch = matchMedia('(hover: none)').matches;
+
+  const rowName = (row) => (row ? readInvRow(row).name : null);
+  const rowsOf = (name) => [...list.querySelectorAll('.inv-row')].filter((row) => rowName(row) === name);
+  const rowAt = ({ x, y }) => document.elementFromPoint(x, y)?.closest('#inv-list .inv-row');
+  const actionFor = (name) => itemAction(name) ?? 'inspect';
+
+  function drawLine() {
+    const name = selected?.name ?? hovered;
+    line.disabled = !name;
+    if (!name) {
+      const hint = document.createElement('span');
+      hint.className = 'muted';
+      hint.textContent = touch ? 'tap an item' : 'hover an item';
+      line.replaceChildren(hint);
+      return;
+    }
+    const verb = document.createElement('strong');
+    verb.textContent = actionFor(name);
+    line.replaceChildren(verb, ` ${name}`);
+    const locked = currentState?.player?.inventory?.find((i) => i.name === name)?.reqLocked;
+    if (locked) {
+      const why = document.createElement('span');
+      why.className = 'muted';
+      why.textContent = ` (needs ${String(locked).replace(/[[\]]/g, '')})`;
+      line.append(why);
+    }
+  }
+
+  function select(name, index) {
+    clearTimeout(deselectTimer);
+    selected = name ? { name, index } : null;
+    if (selected) deselectTimer = setTimeout(() => select(null), DESELECT_MS);
+    refresh();
+  }
+
+  function act(name) {
+    const action = actionFor(name);
+    document.dispatchEvent(new CustomEvent('buddy:send', { detail: `${action} ${name}` }));
+    if (action === 'inspect') {
+      select(null);
+      document.dispatchEvent(new CustomEvent('buddy:show-terminal')); // the answer is there
+    } else if (selected) {
+      select(selected.name, selected.index); // stays selected, to eat several
+    }
+  }
+
+  function refresh() {
+    list.querySelectorAll('.buddy-selected').forEach((row) => row.classList.remove('buddy-selected'));
+    if (selected) {
+      const rows = rowsOf(selected.name);
+      if (rows.length) (rows[selected.index] ?? rows[0]).classList.add('buddy-selected');
+      else { clearTimeout(deselectTimer); selected = null; } // none left
+    }
+    drawLine();
+  }
+
+  // ---- Mouse: hover shows, click does ----
+
+  list.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    touch = false;
+    mouse = { x: e.clientX, y: e.clientY };
+    const name = rowName(e.target.closest('.inv-row'));
+    if (name === hovered && !selected) return;
+    hovered = name;
+    shiftedAt = 0; // you moved there yourself
+    select(null);
+  });
+  list.addEventListener('pointerleave', () => { mouse = null; hovered = null; drawLine(); });
+
+  // ---- Touch: tap to select, tap again to do it ----
+
+  list.addEventListener('pointerdown', (e) => { touch = e.pointerType !== 'mouse'; }, true);
+
+  // Runs before the game's own click, which would inspect.
+  list.addEventListener('click', (e) => {
+    const row = e.target.closest('.inv-row');
+    if (!row) return;
+    e.stopPropagation();
+    const name = rowName(row);
+    if (touch) {
+      if (selected?.name === name) act(name);
+      else select(name, rowsOf(name).indexOf(row));
+    } else if (Date.now() - shiftedAt > SHIFT_MS) {
+      act(name);
+    }
+  }, true);
+
+  line.addEventListener('click', () => { if (selected) act(selected.name); });
+
+  // The game redraws the list every second.
+  function redrawn() {
+    for (const row of list.querySelectorAll('.inv-row')) row.removeAttribute('title'); // "Click to inspect ..."
+    if (mouse) {
+      const name = rowName(rowAt(mouse));
+      if (name !== hovered) shiftedAt = Date.now();
+      hovered = name;
+    }
+    refresh();
+  }
+  new MutationObserver(redrawn).observe(list, { childList: true });
+
+  // Only for the bag, not the EQUIP tab.
+  const showLine = () => line.classList.toggle('hidden', list.classList.contains('hidden'));
+  new MutationObserver(showLine).observe(list, { attributeFilter: ['class'] });
+  showLine();
+  redrawn();
+})();
+
 // ===== Quick actions bar: use items, stop, gather, move =====
 
 (function quickActions() {
@@ -1627,11 +2441,19 @@ const buddyToasts = (function toasts() {
     #buddy-quick .actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
     #buddy-quick .stop { border-color: var(--red); color: var(--red); }
     #buddy-quick .shop { color: var(--amber); }
+    #buddy-quick .qa-npc { color: var(--cyan); }
+    #buddy-quick .qa-combat { border-color: rgba(235, 122, 122, .55); color: var(--red); }
+    #buddy-quick .qa-grab { border-color: var(--amber); background: rgba(242, 190, 99, .12); color: var(--amber); }
+    #buddy-quick .players { color: var(--cyan); font-size: 11px; }
     #buddy-quick .level { color: var(--muted); font-size: 11px; }
     #buddy-quick .pad { grid-area: pad; display: grid; grid-template-columns: 1fr 14px 1fr; gap: 4px; align-items: center;
       width: 330px; text-align: center; }
     #buddy-quick .pad > * { min-width: 0; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #buddy-quick .north, #buddy-quick .south { grid-column: 1 / -1; justify-self: center; width: calc(50% - 9px); }
+    #buddy-quick .north { grid-row: 1; }
+    #buddy-quick .south { grid-row: 3; }
+    #buddy-quick .map { grid-area: 3 / 3; justify-self: end; padding: 2px 10px; }
+    #buddy-quick .teleport { grid-area: 1 / 3; justify-self: end; padding: 2px 6px; color: #d0a2f7; }
     #buddy-quick .here { padding: 0; color: var(--green); }
     #buddy-quick .pad button:disabled { border: 1px dashed var(--border); background: none; color: var(--border-bright); cursor: default; }
     @media (max-width: 980px) {
@@ -1641,6 +2463,9 @@ const buddyToasts = (function toasts() {
       #buddy-quick .actions button { padding: 2px 6px; white-space: nowrap; }
       #buddy-quick .lv { display: none; } /* just the number, to fit on one line */
       #buddy-quick .pad button { min-height: 34px; padding: 2px 4px; font-size: 11px; line-height: 1.2; white-space: normal; }
+      /* Narrower, to leave room for the teleport button beside it. */
+      #buddy-quick .pad .north { width: 78px; padding: 2px 1px; font-size: 10px; }
+      #buddy-quick .pad .teleport { padding: 2px 1px; font-size: 10px; white-space: nowrap; }
     }`;
   document.head.append(style);
 
@@ -1676,57 +2501,131 @@ const buddyToasts = (function toasts() {
     return btn;
   }
 
+  // ---- Teleport menu ----
+
+  // Items that take you somewhere. Waypoints are named after their zone, so this
+  // covers all of them: "waypoint: obsidian depths".
+  const TELEPORTS = [/^scroll of recall$/i, /^(?:scroll of )?waypoint\b/i];
+  const isTeleport = (name) => TELEPORTS.some((re) => re.test(name));
+  let teleports = []; // [{ name, action, qty }]
+
+  const teleportBtn = document.createElement('button');
+  teleportBtn.type = 'button';
+  teleportBtn.className = 'teleport';
+  teleportBtn.textContent = 'teleport\u2026';
+  teleportBtn.addEventListener('click', () => {
+    const label = (name) => name.replace(/^waypoint:\s*/i, '').replace(/^\w|(?<=\s)(?!of\b)\w/g, (c) => c.toUpperCase());
+    document.dispatchEvent(new CustomEvent('buddy:menu', { detail: {
+      title: 'Teleport',
+      above: teleportBtn,
+      actions: teleports.map(({ name, action, qty }) => [`${label(name)} x${qty}`, () => send(`${action} ${name}`)]),
+    } }));
+  });
+
+  const mapBtn = makeButton('map', 'map', 'map');
+  mapBtn.title = 'Show the world map in the terminal';
+  mapBtn.addEventListener('click', () => document.dispatchEvent(new CustomEvent('buddy:show-terminal')));
+
   let drawnItems = '';
   function renderItems() {
     const player = typeof currentState === 'undefined' ? null : currentState?.player;
-    const counts = new Map(); // name -> how many, over all stacks
+    const found = new Map(); // name -> { name, action, qty }, over all stacks
     for (const { name, qty, tags } of player?.inventory ?? []) {
-      if (tags?.some((t) => USE_TAGS.includes(t))) counts.set(name, (counts.get(name) ?? 0) + qty);
+      const action = itemAction(name) ?? (tags?.some((t) => USE_TAGS.includes(t)) ? 'use' : null);
+      if (action !== 'use' && action !== 'eat') continue;
+      if (!found.has(name)) found.set(name, { name, action, qty: 0 });
+      found.get(name).qty += qty;
     }
-    const usable = [...counts].sort(([a], [b]) => a.localeCompare(b));
-    const now = JSON.stringify(usable);
+    // Food first, to have it at hand in a fight.
+    const usable = [...found.values()].sort((a, b) => a.action.localeCompare(b.action) || a.name.localeCompare(b.name));
+    teleports = usable.filter(({ name }) => isTeleport(name)); // "scroll..." sorts before "waypoint..."
+    teleportBtn.disabled = !teleports.length;
+    teleportBtn.title = teleports.length ? 'Teleport with a scroll' : 'No teleport scrolls in your bag';
+    const others = usable.filter(({ name }) => !isTeleport(name));
+    const now = JSON.stringify(others);
     if (now === drawnItems) return;
     drawnItems = now;
-    items.replaceChildren(...usable.map(([name, qty]) => {
+    items.replaceChildren(...others.map(({ name, action, qty }) => {
       const count = document.createElement('span');
       count.className = 'level';
       count.textContent = ` x${qty}`;
-      const btn = makeButton('item', `use ${name}`, name, count);
-      btn.title = `Use ${name}`;
+      const btn = makeButton('item', `${action} ${name}`, name, count);
       paintItem(btn, name);
       return btn;
     }));
   }
 
+  // ---- The game's own room buttons, like "[shrimp 1p]", "[\u2620 goblin]" or "[SAIL FERRY]" ----
+
+  const roomPanel = document.getElementById('room-quick-actions');
+
+  // key: the label without the brackets and player count, "1p"
+  function readChips(room) {
+    const chips = [...roomPanel?.querySelectorAll('button') ?? []].map((original) => {
+      const label = original.textContent.replace(/[[\]]/g, '').trim();
+      const [, key, players] = label.match(/^(.*?)(?: (\d+)p)?$/);
+      const type = ['qa-grab', 'qa-combat', 'qa-npc'].find((c) => original.classList.contains(c)) ?? '';
+      const node = room?.nodes?.find((n) => n.id === key);
+      const monster = room?.monsters?.find((m) => key.endsWith(` ${m.id}`));
+      return { key, players, type, level: (node ?? monster)?.level, icon: node && nodeIcon(node.name) };
+    });
+    // Events come and go: last, so they don't push the others around.
+    return chips.sort((a, b) => (a.type === 'qa-grab') - (b.type === 'qa-grab'));
+  }
+
+  function chipButton({ key, type, level, icon }) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `chip ${type}`;
+    btn.dataset.key = key;
+    const text = key.replace(/_/g, ' ').toLowerCase();
+    btn.append(icon ? `${icon} ${text}` : text);
+    if (level) {
+      const lvl = document.createElement('span');
+      lvl.className = 'level';
+      const lv = document.createElement('span');
+      lv.className = 'lv';
+      lv.textContent = 'Lv ';
+      lvl.append(' ', lv, level);
+      btn.append(lvl);
+    }
+    const players = document.createElement('span');
+    players.className = 'players';
+    btn.append(players);
+    // Press the game's button. It's redrawn all the time, so look it up now.
+    btn.addEventListener('click', () => {
+      [...roomPanel.querySelectorAll('button')]
+        .find((b) => b.textContent.replace(/[[\]]/g, '').trim().replace(/ \d+p$/, '') === key)?.click();
+    });
+    return btn;
+  }
+
+  // Updated in place, as the counts change often.
+  function showPlayers(chips) {
+    for (const { key, players } of chips) {
+      const el = [...actions.children].find((b) => b.dataset.key === key)?.querySelector('.players');
+      const text = players ? ` ${players}p` : '';
+      if (el && el.textContent !== text) el.textContent = text;
+    }
+  }
+
   let drawn = '';
   function render() {
     renderItems();
-    // The same nodes and exits as the "[Room] ... Exits: ... Nodes: ..." messages,
-    // but sent with every update, so also there after a reload.
     const room = typeof currentState === 'undefined' ? null : currentState?.room;
-    const nodes = (room?.nodes ?? []).map(({ id, name, level }) => ({ id, name, level, icon: nodeIcon(name) }));
+    const chips = readChips(room);
     const exits = (room?.exits ?? []).map(({ dir, name }) => ({ dir, name }));
     // [MARKET], [BANK] and [MY STALL], shown by the game in the plaza.
     const plaza = document.getElementById('plaza-actions');
     const shops = plaza && !plaza.classList.contains('hidden') ? [...plaza.querySelectorAll('button')] : [];
     // Only redraw on a change, so a button can't be replaced mid-click.
-    const now = JSON.stringify([nodes, exits, shops.map((b) => b.id)]);
-    if (now === drawn) return;
+    const now = JSON.stringify([chips.map(({ key, icon, level }) => [key, icon, level]), exits, shops.map((b) => b.id)]);
+    if (now === drawn) { showPlayers(chips); return; }
     drawn = now;
 
     actions.replaceChildren(
       makeButton('stop', 'stop', 'stop'),
-      ...nodes.map(({ id, name, level, icon }) => {
-        const lvl = document.createElement('span');
-        lvl.className = 'level';
-        const lv = document.createElement('span');
-        lv.className = 'lv';
-        lv.textContent = 'Lv ';
-        lvl.append(' ', lv, level);
-        const btn = makeButton('node', `gather ${id}`, `${icon ? `${icon} ` : ''}${id.replace(/_/g, ' ')}`, lvl);
-        btn.title = `Gather ${name ?? id}`;
-        return btn;
-      }),
+      ...chips.map(chipButton),
       ...shops.map((original) => {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1741,8 +2640,9 @@ const buddyToasts = (function toasts() {
     const here = document.createElement('span');
     here.className = 'here';
     here.textContent = '@';
-    pad.replaceChildren(padButton('north', exits), padButton('west', exits), here, padButton('east', exits),
-      padButton('south', exits));
+    pad.replaceChildren(padButton('north', exits), teleportBtn, padButton('west', exits), here, padButton('east', exits),
+      padButton('south', exits), mapBtn);
+    showPlayers(chips);
   }
 
   // The game redraws the room panel with every update.
