@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.7.0
+// @version      0.7.1
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -27,6 +27,13 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.7.1',
+      date: '2026-12-27',
+      title: 'New Windows',
+      changes: ['All themes now cover the game\'s new crafting window, bank and notepad (v0.5.3).',
+        'Punky: the teleport button still looks like a button when you have no scrolls, just dimmed.'],
+    },
     {
       version: '0.7.0',
       date: '2026-12-26',
@@ -201,7 +208,7 @@
       .panel-header { border: 0; border-bottom: 1px solid #050506; box-shadow: 0 1px 0 #626364;
         background: linear-gradient(rgba(98, 99, 102, .22), rgba(0, 0, 0, .35)); }
       .box-title, .sub-title, .login-hint, .stall-section-title, .buffs-sec-title, .garden-title, .well-title,
-      .quest-header, .guide-tooltip-title, .atlas-hc-title { font-family: var(--carved); color: #c9ad6d; letter-spacing: .06em;
+      .quest-header, .craft-cat-hdr, .bank-pane-head-row, .notepad-hdr, .guide-tooltip-title, .atlas-hc-title { font-family: var(--carved); color: #c9ad6d; letter-spacing: .06em;
         text-shadow: 0 1px 0 #000, 0 0 8px rgba(0, 0, 0, .9); }
       .box-title, .box-title span { color: #d6bd80; font-weight: 700; }
       .rule-fill { height: 2px; border: 0; background: linear-gradient(90deg, #6d6e70, transparent); opacity: 1; }
@@ -266,16 +273,21 @@
       .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--carved); letter-spacing: .03em; }
       .skill-lvl { color: #e8c65a; }
       .skill-bar, .activity-bar { color: #c9574a; }
-      .skill-row, .inv-row, .equip-row, .player-row, .bank-row, .craft-row, .online-row { border-color: rgba(98, 99, 100, .28); }
-      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row:hover, .craft-row:hover, .clickable-row:hover, .buddy-marked {
+      .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: rgba(98, 99, 100, .28); }
+      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked {
         background: linear-gradient(90deg, rgba(140, 30, 18, .4), rgba(140, 30, 18, .08)); }
       .equip-item:not(.muted) { color: #8f96f0; } /* magic blue */
       .buff-pill, .status-pill, .spark-pill { border-color: #4e4f51; border-radius: 0; background-color: rgba(4, 4, 5, .6); }
 
-      .quest-card, .trade-col, .bank-pane, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
         border-color: #4e4f51; border-radius: 0; background-color: rgba(7, 7, 8, .85); }
       .ascii-table th { color: #c9ad6d; border-color: #4e4f51; }
       .ascii-table td { border-color: rgba(98, 99, 100, .28); }
+
+      /* The game's notepad */
+      .notepad-panel { border: 1px solid #88898b; border-radius: 0; background: var(--shade), var(--rock) #404041;
+        box-shadow: 0 0 0 2px #050506, 0 0 0 3px #626364, 0 6px 18px #000; }
+      .notepad-text, .notepad-text:focus { background: var(--well); color: #d2d1cd; }
 
       /* World map: faded, so it sits with the stone */
       .wmap-bg-canvas { filter: saturate(.5) brightness(.85); }
@@ -449,7 +461,7 @@
       .panel-header { border: 0; padding-bottom: 14px; background: ${diamond} center bottom 2px / 17px 9px no-repeat,
         linear-gradient(90deg, transparent, #cfd3d5 calc(50% - 9px), transparent 0 calc(50% + 9px), #cfd3d5 0, transparent) center bottom 6px / 100% 1px no-repeat; }
       .box-title, .sub-title, .login-hint, .stall-section-title, .buffs-sec-title, .garden-title, .well-title,
-      .quest-header, .guide-tooltip-title, .atlas-hc-title { font-family: var(--narrow); color: #c4c9cb; letter-spacing: .12em;
+      .quest-header, .craft-cat-hdr, .bank-pane-head-row, .notepad-hdr, .guide-tooltip-title, .atlas-hc-title { font-family: var(--narrow); color: #c4c9cb; letter-spacing: .12em;
         text-transform: uppercase; text-shadow: 0 1px 3px #000; }
       .box-title, .box-title span { color: #fff; font-size: 17px; font-weight: 400; }
       .sub-title { font-size: 13.5px; }
@@ -508,18 +520,22 @@
       .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--narrow); letter-spacing: .08em; text-transform: uppercase; }
       .skill-lvl { color: #fff; }
       .skill-bar, .activity-bar { color: #8fb6d6; }
-      .skill-row, .inv-row, .equip-row, .player-row, .bank-row, .craft-row, .online-row { border-color: rgba(205, 211, 214, .14); }
-      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row:hover, .craft-row:hover, .clickable-row:hover, .buddy-marked {
+      .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: rgba(205, 211, 214, .14); }
+      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked {
         background: linear-gradient(90deg, rgba(214, 224, 230, .3), rgba(214, 224, 230, .03)); }
       .equip-item:not(.muted) { color: #9cc7e8; }
       .buff-pill, .status-pill, .spark-pill { border-color: #596065; border-radius: 0; background-color: rgba(0, 0, 0, .4); }
 
-      .quest-card, .trade-col, .bank-pane, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
         border: 1px solid rgba(205, 211, 214, .24); border-radius: 0; background-color: rgba(10, 13, 16, .8); }
       .guide-tooltip { background-color: #0a0d10; }
-      .bank-pane button { padding-inline: 6px; white-space: nowrap; }
       .ascii-table th { color: #fff; border-color: #596065; font-family: var(--narrow); letter-spacing: .1em; }
       .ascii-table td { border-color: rgba(205, 211, 214, .14); }
+
+      /* The game's notepad */
+      .notepad-panel { border: 1px solid #8b9296; background: rgba(9, 11, 14, .94);
+        box-shadow: 0 0 0 3px #080a0d, 0 0 0 4px #4a5156, 0 6px 18px #000; }
+      .notepad-text, .notepad-text:focus { background: rgba(0, 0, 0, .25); color: #dcdfe0; }
 
       /* World map: washed out, like an old chart under snow */
       .wmap-bg-canvas { filter: saturate(.45) brightness(.95) contrast(1.05); }
@@ -682,7 +698,7 @@
 
       .panel-header { border: 0; border-bottom: 1px solid #6b2a2b; background: linear-gradient(90deg, rgba(216, 67, 61, .22), transparent 70%); }
       .box-title, .sub-title, .login-hint, .stall-section-title, .buffs-sec-title, .garden-title, .well-title,
-      .quest-header, .guide-tooltip-title, .atlas-hc-title { font-family: var(--tech); font-weight: 700; color: #ff5f55; letter-spacing: .08em; text-transform: uppercase; }
+      .quest-header, .craft-cat-hdr, .bank-pane-head-row, .notepad-hdr, .guide-tooltip-title, .atlas-hc-title { font-family: var(--tech); font-weight: 700; color: #ff5f55; letter-spacing: .08em; text-transform: uppercase; }
       .box-title, .box-title span { color: #5ef6ff; font-size: 18px; line-height: 1.2; text-shadow: 1px 0 rgba(255, 46, 99, .75), 0 0 12px rgba(94, 246, 255, .4); }
       .sub-title { font-size: 14px; }
       .rule-fill { height: 5px; border: 0; background: linear-gradient(#6b2a2b, #6b2a2b) 0 2px / 100% 1px no-repeat, linear-gradient(#d8433d, #d8433d) right / 18px 3px no-repeat; }
@@ -736,19 +752,23 @@
       .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--tech); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
       .skill-lvl { color: #fcee0a; }
       .skill-bar, .activity-bar { color: #3cc7d2; }
-      .skill-row, .inv-row, .equip-row, .player-row, .bank-row, .craft-row, .online-row { border-color: rgba(216, 67, 61, .25); }
-      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row:hover, .craft-row:hover, .clickable-row:hover, .buddy-marked {
+      .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: rgba(216, 67, 61, .25); }
+      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked {
         background: linear-gradient(90deg, rgba(216, 67, 61, .5), rgba(216, 67, 61, .1)); }
       .equip-item:not(.muted) { color: #5ef6ff; }
       .buff-pill, .status-pill, .spark-pill { border-color: #6b2a2b; border-radius: 0; background-color: rgba(4, 2, 6, .5); }
 
-      .quest-card, .trade-col, .bank-pane, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
         border: 1px solid #6b2a2b; border-radius: 0; background-color: rgba(24, 11, 16, .8); }
       .quest-card { border-left: 3px solid #d8433d; }
       .guide-tooltip { background-color: #120a0e; }
-      .bank-pane button { padding-inline: 6px; white-space: nowrap; }
       .ascii-table th { color: #ff5f55; border-color: #6b2a2b; font-family: var(--tech); letter-spacing: .06em; }
       .ascii-table td { border-color: rgba(216, 67, 61, .25); }
+
+      /* The game's notepad */
+      .notepad-panel { border: 1px solid #d8433d; border-left-width: 3px; background: rgba(12, 7, 11, .95);
+        box-shadow: 0 0 18px rgba(216, 67, 61, .3), 0 6px 18px #000; }
+      .notepad-text, .notepad-text:focus { background: rgba(4, 2, 6, .35); color: #d3eef0; }
 
       /* World map: a satellite feed */
       .wmap-bg-canvas { filter: saturate(.7) contrast(1.15) brightness(.85); }
@@ -774,6 +794,8 @@
       #buddy-quick button.stop, #buddy-quick button.qa-combat { color: #ff8a80; }
       #buddy-quick button.shop, #buddy-quick button.qa-grab { color: #fcee0a; }
       #buddy-quick button.teleport { color: #dcaaff; }
+      /* No scrolls: still a button, just switched off. Only the empty directions go bare. */
+      #buddy-quick button.teleport:disabled { border-image: ${plate('#8f4a4d', 'rgba(30,12,18,.6)')} 24 fill / 8px stretch; color: #94779f; }
       #buddy-quick button .level, #buddy-quick button .count { color: #d5a5a2; }
       #buddy-quick button .players { color: #fcee0a; }
 

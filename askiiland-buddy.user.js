@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      2.17.0
+// @version      2.18.0
 // @description  XP/hour and time to next level, right-click menus, and tabs with toasts on small screens
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -12,8 +12,8 @@
 // ==/UserScript==
 
 // Each feature is self-contained, so one breaking doesn't stop the others.
-// The exceptions are the stack caps, patch notes, skill icons, item and settings
-// helpers, and notifications, which are shared.
+// The exceptions are the stack caps, patch notes, skill icons, item, terminal and
+// settings helpers, and notifications, which are shared.
 
 // ===== Stack caps: EDIT HERE when the game changes them =====
 
@@ -54,6 +54,25 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '2.18.0',
+    date: '2026-12-27',
+    title: 'Quest Helper',
+    changes: [
+      'Ready for the game\'s new crafting window and bank (v0.5.3). Its crafting search, filters and favorites replace Buddy\'s, and the tabs work again.',
+      'Right-click an item and pick Craft... to look it up there, in the skill that uses it most.',
+      'The new bank has the X button, and withdrawing ALL still takes what fits.',
+      'The quest journal has tabs for active and completed quests, and opens on the active ones.',
+      'Each quest shows just its name and reward. Click it for its clues.',
+      'Right-click an item to give it to someone in the room: Give, who, then how many.',
+      'The map button next to the d-pad opens the world map window, on any tab.',
+      'A notepad button at the top left of the d-pad, on any tab. The notepad opens above the bar instead of over it.',
+      'Select text in the terminal and right-click it to add it to your notepad.',
+      'New item colors: pink for charms, and blue for weapons, armor and tools.',
+      'Ores and bars, logs, fish and food, and alchemy items have the bank\'s colors everywhere.',
+      'Everything now works with the game\'s Console Timestamps option on: the teleport effect, the map\'s purple zones and right-click travel, and notifications on small screens.',
+    ],
+  },
   {
     version: '2.17.0',
     date: '2026-12-26',
@@ -174,7 +193,7 @@ const skillIcon = (name) => SKILL_ICONS.find(([re]) => re.test(name))?.[1];
 
 // ===== Item tag lookup =====
 
-// The game's own tags for an item in your bag, or undefined if they can't be read.
+// The game's own tags for an item in your bag, bank, stall or the market, or undefined if they can't be read.
 function itemTags(name) {
   const state = typeof currentState === 'undefined' ? null : currentState;
   const { player, room } = state ?? {};
@@ -218,18 +237,35 @@ function teleportsTo(zone) {
 // Items with one of these tags can be used. buff: whetstones, lures
 const USE_TAGS = ['scroll', 'buff'];
 
-// [tag, color, name to go by if the tags can't be read, glow]. First match wins.
+// Things you wear or wield. Not all of it is known to have one of these tags, so the names count too.
+const GEAR_TAGS = ['weapon', 'armor', 'tool', 'cloak'];
+const GEAR_RE = /\b(\w*sword|\w*axe|\w*blade|rod|bow|sickle|scepter|dagger|armou?r|cloak|mantle|helm|helmet|shield|\w*mail|platebody|platelegs|boots|gloves)$/i;
+const isCharm = (name) => /\b(charm|hearthstone|glyphfinder|tidecaller)\b/i.test(name) || Boolean(itemTags(name)?.includes('charm'));
+const isGear = (name) => GEAR_RE.test(name) || GEAR_TAGS.some((tag) => itemTags(name)?.includes(tag));
+
+// By tag, or by name if the tags can't be read.
+const hasTag = (tag, re) => (name) => itemTags(name)?.includes(tag) ?? re.test(name);
+
+// The same groups as the game's bank: by tag, or by a word in the name.
+const inGroup = (tags, re) => (name) => re.test(name) || tags.some((tag) => itemTags(name)?.includes(tag));
+
+// [which items, color, glow]. First match wins.
 const ITEM_COLORS = [
-  ['scroll', '#d0a2f7', /\bscroll\b/i],          // purple
-  ['buff', '#5fe3f0', /\b(whetstone|lure)\b/i],  // cyan
-  ['glyph', '#fff', /\bglyph\b/i, '0 0 1px silver'], // white with a silver glow
+  [isCharm, '#ff8ac4'],                                  // pink
+  [hasTag('scroll', /\bscroll\b/i), '#d0a2f7'],          // purple
+  [hasTag('buff', /\b(whetstone|lure)\b/i), '#5fe3f0'],  // cyan
+  [hasTag('glyph', /\bglyph\b/i), '#fff', '0 0 1px silver'], // white with a silver glow
+  [isGear, '#7fa8ff'],                                   // blue
+  // The game's own colors in the bank, for the bag, market and stall to match.
+  [inGroup(['ore', 'bar'], /\b(ore|bar)$/i), '#f0be8e'],         // pale orange
+  [inGroup(['log', 'fish', 'food'], /\blog$/i), '#b2ecc0'],      // pale green
+  [inGroup(['seed', 'herb', 'elixir'], /\b(seeds?|elixir|vial|ash)\b/i), '#96f0d8'], // mint
 ];
 function paintItem(el, name) {
-  const tags = itemTags(name);
-  const match = ITEM_COLORS.find(([tag, , re]) => (tags ? tags.includes(tag) : re.test(name)));
+  const match = ITEM_COLORS.find(([matches]) => matches(name));
   if (!match) return;
   el.style.color = match[1];
-  el.style.textShadow = match[3] ?? '';
+  el.style.textShadow = match[2] ?? '';
 }
 
 // Name and stack size of an inventory row. The size is remembered on the row, as
@@ -239,6 +275,14 @@ function readInvRow(row) {
   row.dataset.qty ??= row.querySelector('.inv-qty')?.textContent.match(/\d+/)?.[0] ?? 0;
   return { row, name, qty: Number(row.dataset.qty) };
 }
+
+// ===== Reading the terminal =====
+
+// The time in front of a terminal line, if the game's Console Timestamps option is on.
+const lineTime = (line) => line.querySelector(':scope > .log-time');
+
+// What a terminal line says, without that time.
+const lineText = (line) => line.textContent.slice(lineTime(line)?.textContent.length ?? 0);
 
 // ===== Saved settings =====
 
@@ -745,35 +789,31 @@ const buddyToasts = (function toasts() {
     input.setSelectionRange(cmd.length, cmd.length);
   }];
 
-  // Which items get Use / Equip, by the game's own item tags.
-  const EQUIP_TAGS = ['weapon', 'armor', 'tool'];
-  // Charms: tag unknown, so go by name.
-  const CHARM_RE = /\b(charm|hearthstone|glyphfinder|tidecaller)\b/i;
   // Only used if the tags can't be read.
   const USE_RE = /\b(scroll|whetstone|lure)\b/i;
-  const EQUIP_RE = /\b(\w*sword|\w*axe|rod|dagger|bow|armou?r|helm|helmet|shield|\w*mail|platebody|platelegs|boots|gloves)\b/i;
 
   function primaryActions(name) {
     const action = itemAction(name);
     if (action) return [run(action[0].toUpperCase() + action.slice(1), `${action} ${name}`)];
     if (action === null) return [];
     const tags = itemTags(name);
-    const is = (list, re) => (tags ? tags.some((t) => list.includes(t)) : re.test(name));
-    if (is(USE_TAGS, USE_RE)) return [run('Use', `use ${name}`)];
-    if (is(EQUIP_TAGS, EQUIP_RE) || CHARM_RE.test(name)) return [run('Equip', `equip ${name}`)];
+    if (tags ? tags.some((tag) => USE_TAGS.includes(tag)) : USE_RE.test(name)) return [run('Use', `use ${name}`)];
+    if (isGear(name) || isCharm(name)) return [run('Equip', `equip ${name}`)];
     return [];
   }
 
   // ---- "Are you sure?" for things you can't undo ----
 
-  const CONFIRM_ALL = ['drop', 'offer'];
+  const CONFIRM_ALL = ['drop', 'offer', 'give'];
 
   function skipConfirmFor(verb) {
     buddySettings.save({ skipConfirm: { ...buddySettings.load().skipConfirm, [verb]: true } });
   }
 
-  function confirmAll(label, verb, name) {
-    const cmd = `${verb} ${name} all`;
+  // npc: who to give it to, { id, name }
+  function confirmAll(label, verb, name, npc = null) {
+    // "all" isn't known to work for give, so that gets the number you have.
+    const cmd = npc ? `${verb} ${npc.id} ${name} ${countOf(name)}` : `${verb} ${name} all`;
     if (!CONFIRM_ALL.includes(verb) || buddySettings.load().skipConfirm?.[verb]) { send(cmd); return; }
 
     const dialog = document.createElement('dialog');
@@ -782,7 +822,7 @@ const buddyToasts = (function toasts() {
       <p></p>
       <label><input type="checkbox"> <span></span></label>
       <div><button type="button" class="no" autofocus>Cancel</button><button type="button" class="yes"></button></div>`;
-    dialog.querySelector('p').textContent = `Are you sure you want to ${verb} all your ${name}?`;
+    dialog.querySelector('p').textContent = `Are you sure you want to ${verb} all your ${name}${npc ? ` to ${npc.name}` : ''}?`;
     dialog.querySelector('label span').textContent = `Don't ask me again for ${label} all`;
     const dismiss = () => { dialog.close(); dialog.remove(); };
     const yes = dialog.querySelector('.yes');
@@ -840,6 +880,9 @@ const buddyToasts = (function toasts() {
   ]];
   const amountMenu = (label, verb, name) => amounts(label, verb, name,
     ['All', () => confirmAll(label, verb, name)]);
+  // Give > Warden Orin > 1, 5, 10, X..., All, sent as "give orin oak log 5"
+  const giveMenu = (name) => ['Give', (currentState.room?.npcs ?? []).map((npc) => amounts(npc.name, `give ${npc.id}`, name,
+    ['All', () => confirmAll('Give', 'give', name, npc)]))];
   const craftMenu = (label, verb, name) => amounts(label, verb, name, craftAllRow(verb, name));
 
   // "iron ore" -> "iron bar". Ores whose bar has another name go in BAR_FOR.
@@ -880,7 +923,7 @@ const buddyToasts = (function toasts() {
   // The text line under the cursor, as one log entry may hold the whole map.
   function lineAt(el, x, y) {
     const text = el.textContent;
-    if (!text.includes('\n')) return text;
+    if (!text.includes('\n')) return lineText(el);
     const pos = document.caretPositionFromPoint?.(x, y);
     const range = pos ? null : document.caretRangeFromPoint?.(x, y);
     const node = pos?.offsetNode ?? range?.startContainer;
@@ -891,7 +934,7 @@ const buddyToasts = (function toasts() {
     before.setEnd(node, offset);
     const at = before.toString().length;
     const start = at ? text.lastIndexOf('\n', at - 1) + 1 : 0;
-    return text.slice(start).split('\n')[0];
+    return (start ? text.slice(start) : lineText(el)).split('\n')[0];
   }
 
   // ---- What can be right-clicked: selector -> { title, actions } ----
@@ -914,6 +957,7 @@ const buddyToasts = (function toasts() {
           ...(cooked ? [craftMenu('Cook', 'cook', cooked)] : []),
           ...(inRecipes(name) ? [craftSearchRow(name)] : []),
           inspect,
+          ...(currentState.room?.npcs?.length ? [giveMenu(name)] : []),
           ...(atWell ? [amountMenu('Offer', 'offer', name)] : []),
           ...(inTown ? [amountMenu('Deposit', 'deposit', name)] : []),
           amountMenu('Drop', 'drop', name),
@@ -959,6 +1003,49 @@ const buddyToasts = (function toasts() {
       return ids.length ? { title: kind, actions: ids.map(fill) } : null;
     },
   };
+
+  // ---- Selected terminal text: add it to the game's notepad ----
+
+  // The text selected in the terminal, if (x, y) is on it. Without the times in front of the lines.
+  function selectedAt(x, y) {
+    const log = document.getElementById('terminal-log');
+    const selection = getSelection();
+    if (!log || selection.isCollapsed || !selection.rangeCount) return '';
+    const range = selection.getRangeAt(0).cloneRange();
+    if (!range.intersectsNode(log)) return '';
+    // Leave out anything selected past the terminal's edges.
+    if (!log.contains(range.startContainer)) range.setStart(log, 0);
+    if (!log.contains(range.endContainer)) range.setEnd(log, log.childNodes.length);
+    const onIt = [...range.getClientRects()]
+      .some((box) => x >= box.left && x <= box.right && y >= box.top - 2 && y <= box.bottom + 2);
+    if (!onIt) return '';
+    const copy = range.cloneContents();
+    copy.querySelectorAll('.log-time').forEach((time) => time.remove());
+    const lines = [...copy.querySelectorAll('.log-line')];
+    const text = lines.length ? lines.map((line) => line.textContent).join('\n') : copy.textContent;
+    return text.includes('\n') ? text.replace(/^\s*\n|\s+$/g, '') : text.trim(); // keep a map's indentation
+  }
+
+  function addToNotepad(text) {
+    const notes = document.getElementById('notepad-text');
+    syncNotepadForPlayer(); // the game only loads your saved notes once the notepad is opened
+    notes.value += (notes.value && !notes.value.endsWith('\n') ? '\n' : '') + text;
+    notes.dispatchEvent(new Event('input', { bubbles: true })); // the game saves it
+    notes.scrollTop = notes.scrollHeight;
+    buddyToasts?.show('Added to your notepad.', 'log-line');
+  }
+
+  function selectionMenu(text) {
+    const canAdd = typeof syncNotepadForPlayer === 'function' && document.getElementById('notepad-text');
+    const start = text.trim().replace(/\s+/g, ' ');
+    return {
+      title: start.length > 32 ? `${start.slice(0, 31).trim()}\u2026` : start,
+      actions: [
+        ...(canAdd ? [['Add to notepad', () => addToNotepad(text)]] : []),
+        ['Copy', () => navigator.clipboard?.writeText(text)], // as this replaces the browser's own menu
+      ],
+    };
+  }
 
   // ---- Menu ----
 
@@ -1116,6 +1203,12 @@ const buddyToasts = (function toasts() {
     if (menu?.contains(e.target)) { e.preventDefault(); return; }
     close();
     if (e.shiftKey) return; // Shift + right-click: normal browser menu
+    const selected = e.target.closest?.('#terminal-log') && selectedAt(e.clientX, e.clientY);
+    if (selected) {
+      e.preventDefault();
+      open(selectionMenu(selected), e.clientX, e.clientY);
+      return;
+    }
     for (const [selector, describe] of Object.entries(TARGETS)) {
       const el = e.target.closest?.(selector);
       const info = el && describe(el, e);
@@ -1294,10 +1387,11 @@ const buddyToasts = (function toasts() {
   new MutationObserver((records) => {
     for (const { addedNodes } of records) {
       for (const line of addedNodes) {
-        const text = line.textContent.trim();
-        if (line.nodeType === 1 && /^>?\s*stop$/i.test(text)) endTrip(); // you cancelled it
+        if (line.nodeType !== 1) continue;
+        const text = lineText(line).trim();
+        if (/^>?\s*stop$/i.test(text)) endTrip(); // you cancelled it
         // Skip blank lines and the echo of your own commands.
-        if (line.nodeType !== 1 || line.classList.contains('log-echo') || !text) continue;
+        if (line.classList.contains('log-echo') || !text) continue;
         const startsTrip = trackTrip(text, line.className);
         if (!smallScreen.matches || app.dataset.tab === 'terminal' || app.classList.contains('hidden')) continue;
         if (startsTrip) showTrip();
@@ -1589,7 +1683,8 @@ const buddyToasts = (function toasts() {
 
   new MutationObserver((records) => {
     for (const line of records.flatMap((r) => [...r.addedNodes])) {
-      const text = line.textContent.trim();
+      if (line.nodeType !== 1) continue;
+      const text = lineText(line).trim();
       const place = TELEPORT_RES.map((re) => text.match(re)?.[1]).find(Boolean);
       const effect = settingValue('teleportEffect');
       if (place && effect !== 'none') showArrival(place, effect === 'animated');
@@ -1614,10 +1709,11 @@ const buddyToasts = (function toasts() {
 
   // Puts each zone name in its own element. The whole map may be one message.
   function wrapZones(entry) {
-    if (entry.childNodes.length !== 1 || entry.firstChild.nodeType !== 3) return;
+    const time = lineTime(entry);
+    if (entry.childNodes.length !== (time ? 2 : 1) || entry.lastChild.nodeType !== 3) return;
     const parts = [];
     let found = false;
-    for (const line of entry.textContent.split(/(?<=\n)/)) {
+    for (const line of entry.lastChild.data.split(/(?<=\n)/)) {
       const zone = line.match(MAP_ROW_RE)?.[1];
       if (!zone) { parts.push(line); continue; }
       found = true;
@@ -1628,7 +1724,7 @@ const buddyToasts = (function toasts() {
       colorZone(el);
       parts.push(line.slice(0, at), el, line.slice(at + zone.length));
     }
-    if (found) entry.replaceChildren(...parts);
+    if (found) entry.lastChild.replaceWith(...parts);
   }
 
   new MutationObserver((records) => {
@@ -1726,12 +1822,12 @@ const buddyToasts = (function toasts() {
 
   function rewrite(line) {
     if (line.nodeType !== 1 || line.dataset.buddy) return;
-    const m = line.textContent.match(WELCOME_RE);
+    const m = lineText(line).match(WELCOME_RE);
     if (!m) return;
     line.dataset.buddy = 'welcome'; // only once per line
     const name = document.createElement('strong');
     name.textContent = `askiiland-buddy v${BUDDY_NOTES[0].version}`;
-    line.replaceChildren(`${m[1]}, you're using `, name, `. ${m[2]}`);
+    line.replaceChildren(...[lineTime(line)].filter(Boolean), `${m[1]}, you're using `, name, `. ${m[2]}`);
     log.scrollTop = log.scrollHeight; // the longer line may wrap
   }
 
@@ -1740,6 +1836,116 @@ const buddyToasts = (function toasts() {
   new MutationObserver((records) => {
     for (const { addedNodes } of records) addedNodes.forEach(rewrite);
   }).observe(log, { childList: true });
+})();
+
+// ===== Quest journal: active and completed tabs, and quests that fold open =====
+
+(function questJournal() {
+  'use strict';
+
+  const body = document.getElementById('quests-body');
+  const openBtn = document.getElementById('open-quests-btn');
+  if (!body || !openBtn) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #quests-body .quest-header { cursor: pointer; }
+    #quests-body .quest-header > :first-child::before { content: '\\25B8'; display: inline-block; width: 1.3em; }
+    #quests-body .quest-header[aria-expanded="true"] > :first-child::before { content: '\\25BE'; }
+    #quests-body .quest-header[aria-expanded="false"] { margin-bottom: 0; }`;
+  document.head.append(style);
+
+  const row = document.createElement('div');
+  row.className = 'tag-row';
+  const controls = document.createElement('div');
+  controls.className = 'modal-controls hidden';
+  controls.append(row);
+  body.before(controls);
+
+  const none = document.createElement('div');
+  none.className = 'muted';
+
+  let shown = 'Active';
+  const tabs = ['Active', 'Completed'].map((label) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tag-pill';
+    btn.addEventListener('click', () => {
+      shown = label;
+      update();
+      body.scrollTop = 0;
+    });
+    row.append(btn);
+    return { label, btn };
+  });
+
+  const opened = new Set(); // names of the quests folded open
+  let focused = null;       // name of the quest the keyboard is on
+
+  // "[COMPLETED] The Silent Well": the tab says as much, so only the name is left.
+  function prepare(card) {
+    const title = card.querySelector('.quest-header > span');
+    const [, status, name] = title.textContent.match(/^\s*\[(\w+)\]\s*(.*)$/s) ?? [null, '', title.textContent];
+    title.textContent = name;
+    card.dataset.tab = status === 'COMPLETED' ? 'Completed' : 'Active';
+    card.dataset.quest = name;
+    const header = title.parentElement;
+    header.tabIndex = 0;
+    header.setAttribute('role', 'button');
+  }
+
+  function update() {
+    observer.disconnect(); // don't react to our own changes
+    none.remove();
+    const cards = [...body.querySelectorAll('.quest-card')];
+    controls.classList.toggle('hidden', !cards.length); // the game has its own message for no quests at all
+    for (const card of cards) {
+      if (!card.dataset.tab) prepare(card);
+      const { tab, quest } = card.dataset;
+      const header = card.querySelector('.quest-header');
+      card.classList.toggle('hidden', tab !== shown);
+      header.setAttribute('aria-expanded', opened.has(quest));
+      card.querySelector('.quest-clues-list').classList.toggle('hidden', !opened.has(quest));
+      if (quest === focused && document.activeElement === document.body) header.focus({ preventScroll: true });
+    }
+    for (const { label, btn } of tabs) {
+      const count = cards.filter((card) => card.dataset.tab === label).length;
+      btn.textContent = `[${label} ${count}]`;
+      btn.classList.toggle('active', label === shown);
+      if (label === shown && cards.length && !count) {
+        none.textContent = `No ${label.toLowerCase()} quests.`;
+        body.append(none);
+      }
+    }
+    observer.observe(body, { childList: true });
+  }
+
+  function toggle(quest) {
+    if (!opened.delete(quest)) opened.add(quest);
+    update();
+  }
+
+  // A redraw between pressing and letting go replaces the quest under the mouse, so go by
+  // name and place instead of by element.
+  const questAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('#quests-body .quest-header')?.parentElement.dataset.quest;
+  let pressed;
+  body.addEventListener('pointerdown', (e) => { pressed = questAt(e); });
+  body.addEventListener('click', (e) => {
+    const quest = questAt(e);
+    if (quest !== undefined && quest === pressed) toggle(quest);
+  });
+  body.addEventListener('keydown', (e) => {
+    if (!e.target.matches('.quest-header') || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    toggle(e.target.parentElement.dataset.quest);
+  });
+  body.addEventListener('focusin', (e) => { focused = e.target.closest('.quest-card')?.dataset.quest ?? null; });
+  document.addEventListener('focusin', (e) => { if (!body.contains(e.target)) focused = null; });
+
+  // The game redraws the journal with every update while it's open.
+  const observer = new MutationObserver(update);
+  update();
+  openBtn.addEventListener('click', () => { shown = 'Active'; update(); });
 })();
 
 // ===== Buddy tab in the game's patch notes window =====
@@ -1839,152 +2045,56 @@ const buddyToasts = (function toasts() {
     '.bank-item-name, .ascii-table tbody td:first-child'); // bank and bag, market and stall
 })();
 
-// ===== Crafting window: a search field, and filters instead of tabs =====
+// ===== "Craft..." in the right-click menu: open the crafting window on an item =====
 
-(function craftSearch() {
+(function craftLookup() {
   'use strict';
 
   const modal = document.getElementById('craft-modal');
+  const search = document.getElementById('craft-search');
   const tabs = document.getElementById('craft-tabs');
   const body = document.getElementById('craft-body');
-  if (!modal || !tabs || !body) return;
+  if (!modal || !search || !tabs || !body) return;
 
-  const style = document.createElement('style');
-  style.textContent = `
-    .craft-mats strong { color: var(--text); }
-    #buddy-craft-search { flex: 1; min-width: 0; border: 0; background: none; color: var(--green); font: inherit; outline: none; }`;
-  document.head.append(style);
+  let wanted = null; // the item to look up, until the recipes are there
 
-  const input = document.createElement('input');
-  input.id = 'buddy-craft-search';
-  input.type = 'text';
-  input.placeholder = 'search item or ingredient...';
-  input.autocomplete = 'off';
-  const row = document.createElement('div');
-  row.className = 'modal-search-row'; // same look as the market's
-  const prompt = document.createElement('span');
-  prompt.className = 'prompt-glyph';
-  prompt.textContent = '>';
-  row.append(prompt, input);
-  tabs.before(row);
+  function setSearch(text) {
+    search.value = text;
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  }
 
-  const filters = new Set();   // labels of the buttons that are on, like "[SMITH]"; none means everything
-  let fromStation = false;     // opened at an anvil, fire or alembic: start with its filter on
-  let collecting = false;      // while we go through the game's tabs ourselves
-
-  // "0/2 iron ore + 1/1 volcanic flux": the matching ones in bold. Says if there were any.
-  function markIngredients(mats, matches) {
-    let any = false;
-    const parts = (mats?.textContent ?? '').split(' + ').flatMap((text, i) => {
-      const hit = matches(text.replace(/^\d+\/\d+\s*/, ''));
-      any ||= hit;
-      const part = hit ? document.createElement('strong') : text;
-      if (hit) part.textContent = text;
-      return i ? [' + ', part] : [part];
+  function lookUp() {
+    if (wanted === null || !tabs.children.length) return; // recipes still loading
+    setSearch(wanted);
+    wanted = null;
+    // "All", as the item may not be a favorite, or craftable right now.
+    document.querySelector('#craft-filters [data-cfilter="all"]')?.click();
+    // The game searches one skill at a time, so go to the one with the most to show.
+    // The tabs are redrawn on every click, so go by position.
+    const found = [...tabs.children].map((_, i) => {
+      tabs.children[i].click();
+      return body.querySelectorAll('.craft-name').length;
     });
-    if (any) mats.replaceChildren(...parts);
-    return any;
-  }
-
-  // The game only draws one tab, so open each one in turn and take its rows.
-  function allRows() {
-    const rows = []; // { el, tab }
-    collecting = true;
-    for (let i = 0; i < tabs.children.length; i++) {
-      tabs.children[i].click(); // redraws the tabs too
-      const tab = tabs.children[i].textContent;
-      for (const el of body.querySelectorAll('.craft-row')) rows.push({ el, tab });
-    }
-    collecting = false;
-    return rows;
-  }
-
-  function show() {
-    if (!body.querySelector('.craft-row')) return; // still loading
-    if (fromStation) {
-      fromStation = false;
-      const open = tabs.querySelector('.active')?.textContent;
-      if (open) filters.add(open);
-    }
-    const wanted = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = (text) => wanted.every((word) => text.toLowerCase().includes(word));
-    // All the words must be in the same place, or "iron bar" would find "ironwood log + obsidian bar".
-    const named = (el) => matches(el.querySelector('.craft-info > span')?.firstChild?.textContent ?? '');
-    const details = (el) => matches(el.querySelector('.craft-info .muted')?.textContent ?? ''); // "Lv 10, Anvil"
-    const found = allRows()
-      .filter(({ tab }) => !filters.size || filters.has(tab))
-      .map(({ el }) => el)
-      .filter((el) => {
-        const uses = !wanted.length || markIngredients(el.querySelector('.craft-mats'), matches);
-        return uses || named(el) || details(el);
-      });
-    // Things with that name first, then things made from it.
-    found.sort((a, b) => named(b) - named(a));
-
-    for (const tab of tabs.children) {
-      const on = filters.has(tab.textContent);
-      tab.classList.toggle('active', on);
-      tab.setAttribute('aria-pressed', on);
-    }
-    if (found.length) {
-      body.replaceChildren(...found);
-    } else {
-      const none = document.createElement('div');
-      none.className = 'muted';
-      none.textContent = 'No matching recipes.';
-      body.replaceChildren(none);
-    }
-  }
-
-  const observer = new MutationObserver(update); // the game redraws the list with every update
-  function update() {
-    show();
-    observer.takeRecords(); // our own changes
-  }
-  observer.observe(body, { childList: true });
-
-  function changed() {
-    collecting = true;
-    tabs.firstElementChild?.click(); // back to a list drawn by the game, in case ours was empty
-    collecting = false;
-    update();
+    tabs.children[found.indexOf(Math.max(...found))].click();
     body.scrollTop = 0;
   }
-  input.addEventListener('input', changed);
 
-  tabs.addEventListener('click', (e) => {
-    const tab = e.target.closest('button');
-    if (collecting || !tab) return;
-    e.stopPropagation(); // a filter, not a tab
-    const label = tab.textContent;
-    if (!filters.delete(label)) filters.add(label);
-    queueMicrotask(changed); // after this click: click() does nothing on a button already being clicked
-  }, true);
-
-  // From the right-click menu: open with an item already searched for.
   document.addEventListener('buddy:craft', ({ detail }) => {
+    wanted = detail;
     document.getElementById('open-craft-btn')?.click();
-    input.value = detail;
-    if (body.querySelector('.craft-row')) changed(); // else once the recipes have loaded
+    lookUp();
   });
+  new MutationObserver(lookUp).observe(tabs, { childList: true });
 
-  // [CRAFT], [KILN] or [BREW ELIXIRS] among the room's buttons, which Buddy's bar presses too.
-  document.getElementById('room-quick-actions')?.addEventListener('click', (e) => {
-    fromStation = /CRAFT|KILN|BREW/.test(e.target.closest('button')?.textContent ?? '');
-  }, true);
-
-  let wasOpen = false;
+  // The game keeps the search after closing. Fine for your own, but not for one we typed.
+  let ours = false;
+  document.addEventListener('buddy:craft', () => { ours = true; });
+  search.addEventListener('input', (e) => { if (e.isTrusted) ours = false; });
   new MutationObserver(() => {
-    const isOpen = !modal.classList.contains('hidden');
-    if (isOpen === wasOpen) return;
-    wasOpen = isOpen;
-    if (!isOpen) {
-      input.value = '';
-      filters.clear();
-      fromStation = false;
-    } else if (matchMedia('(hover: hover)').matches) {
-      input.focus(); // not on phones: it opens the keyboard
-    }
+    if (!modal.classList.contains('hidden') || !ours) return;
+    ours = false;
+    wanted = null;
+    setSearch('');
   }).observe(modal, { attributeFilter: ['class'] });
 })();
 
@@ -1998,10 +2108,16 @@ const buddyToasts = (function toasts() {
 
   const style = document.createElement('style');
   style.textContent = `
-    .bank-pane { min-width: 0; } /* a long name must not push the buttons off the screen */
-    @media (max-width: 980px) {
-      .bank-item-name { white-space: normal; }
-      .bank-btn-group .mini-btn { margin-left: 0; }
+    .bank-pane-v2 { min-width: 0; } /* a long name must not push the buttons off the screen */
+    .bank-row-v2 .mini-btn { margin-left: 0; }
+    .bank-col-hdr, .bank-row-v2 { grid-template-columns: 16px minmax(0, 1fr) 32px 58px 136px; }
+    /* On phones the buttons go under the name, or there's no room left for it. */
+    @media (max-width: 600px) {
+      .bank-col-hdr, .bank-row-v2 { grid-template-columns: 16px minmax(0, 1fr) 40px 58px; }
+      .bank-col-hdr > :last-child { display: none; }
+      .bank-row-v2 .bank-item-name { white-space: normal; }
+      .bank-row-v2 .bank-btn-group { grid-column: 2 / -1; gap: 6px; }
+      .bank-row-v2 .mini-btn { padding: 4px 12px; font-size: 12px; }
     }
     .buddy-amount p { margin-top: 0; }
     .buddy-amount input { box-sizing: border-box; width: 100%; margin-bottom: 14px; padding: 7px 10px;
@@ -2059,8 +2175,9 @@ const buddyToasts = (function toasts() {
   function arrange(group) {
     const buttons = [...group.querySelectorAll('button')];
     const one = buttons.find((b) => /^[-+]1$/.test(b.textContent));
-    const [, label, name] = one?.title.match(/^(Withdraw|Deposit) [-+]1 (.+)$/) ?? [];
-    if (!name) return;
+    const name = group.parentElement.querySelector('.bank-item-name')?.textContent.trim();
+    if (!one || !name) return;
+    const label = one.textContent === '-1' ? 'Withdraw' : 'Deposit';
     const verb = label.toLowerCase();
     const make = (text, onClick) => {
       const b = document.createElement('button');
@@ -2068,7 +2185,10 @@ const buddyToasts = (function toasts() {
       b.className = 'mini-btn';
       b.textContent = text;
       b.title = `${label} ${text} ${name}`;
-      b.addEventListener('click', onClick);
+      b.addEventListener('click', (e) => {
+        e.stopPropagation(); // clicking the row itself moves some too
+        onClick();
+      });
       return b;
     };
     const ten = buttons.find((b) => /^[-+]10$/.test(b.textContent));
@@ -2080,9 +2200,18 @@ const buddyToasts = (function toasts() {
   new MutationObserver(arrangeAll).observe(body, { childList: true }); // redrawn with every update
   arrangeAll();
 
+  // Withdrawing ALL: with the button, or by clicking the row while the game's Row-Click is on ALL.
+  function withdrawsAll(target, row) {
+    if (!row?.querySelector('.bank-btn-group')?.textContent.startsWith('-')) return false; // in your bag
+    const btn = target.closest('button');
+    return btn ? btn.textContent === 'ALL' : /^Click row to withdraw ALLx/.test(row.title);
+  }
+
   // Runs before the game's own click, which sends "withdraw X all".
   body.addEventListener('click', (e) => {
-    const name = e.target.closest('.bank-btn-group button')?.title.match(/^Withdraw ALL (.+)$/)?.[1];
+    const row = e.target.closest('.bank-row-v2');
+    if (!withdrawsAll(e.target, row)) return;
+    const name = row.querySelector('.bank-item-name').textContent.trim();
     if (!name || !stored(name)) return;
     const room = roomFor(name);
     if (room >= stored(name)) return; // it all fits: the button's own click does it
@@ -2436,6 +2565,9 @@ const buddyToasts = (function toasts() {
     #buddy-quick .map { grid-area: 3 / 3; justify-self: end; padding: 2px 10px; }
     #buddy-quick .quests { grid-area: 3 / 1; justify-self: start; min-width: 38px; padding: 2px 6px; }
     #buddy-quick .teleport { grid-area: 1 / 3; justify-self: end; padding: 2px 6px; color: #d0a2f7; }
+    #buddy-quick .notes { grid-area: 1 / 1; justify-self: start; min-width: 38px; padding: 2px 6px; }
+    /* The notepad opens above the bar rather than over it. Once dragged, it stays where you put it. */
+    #notepad-panel { bottom: var(--buddy-bar-top, 18px); max-height: calc(100dvh - var(--buddy-bar-top, 18px) - 8px); }
     #buddy-quick .here { padding: 0; color: var(--green); }
     #buddy-quick .pad button:disabled { border: 1px dashed var(--border); background: none; color: var(--border-bright); cursor: default; }
     @media (max-width: 980px) {
@@ -2504,9 +2636,12 @@ const buddyToasts = (function toasts() {
     } }));
   });
 
-  const mapBtn = makeButton('map', 'map', 'map');
-  mapBtn.title = 'Show the world map in the terminal';
-  mapBtn.addEventListener('click', () => document.dispatchEvent(new CustomEvent('buddy:show-terminal')));
+  const mapBtn = document.createElement('button');
+  mapBtn.type = 'button';
+  mapBtn.className = 'map';
+  mapBtn.textContent = 'map';
+  mapBtn.title = 'Open the world map';
+  mapBtn.addEventListener('click', () => document.getElementById('map-expand-btn')?.click());
 
   const questsBtn = document.createElement('button');
   questsBtn.type = 'button';
@@ -2515,6 +2650,22 @@ const buddyToasts = (function toasts() {
   questsBtn.title = 'Open the quest log';
   questsBtn.setAttribute('aria-label', 'Quest log');
   questsBtn.addEventListener('click', () => document.getElementById('open-quests-btn')?.click());
+
+  const notesBtn = document.createElement('button');
+  notesBtn.type = 'button';
+  notesBtn.className = 'notes';
+  notesBtn.textContent = '\u{1F4DD}'; // memo
+  notesBtn.title = 'Open or close the notepad';
+  notesBtn.setAttribute('aria-label', 'Notepad');
+  notesBtn.addEventListener('click', () => document.getElementById('open-notes-btn')?.click());
+
+  // How far the bar's top edge is from the bottom of the screen, for the notepad.
+  function measureBar() {
+    const { top, height } = bar.getBoundingClientRect();
+    if (height) document.documentElement.style.setProperty('--buddy-bar-top', `${Math.round(innerHeight - top + 8)}px`);
+  }
+  new ResizeObserver(measureBar).observe(bar);
+  window.addEventListener('resize', measureBar);
 
   let drawnItems = '';
   function renderItems() {
@@ -2630,7 +2781,7 @@ const buddyToasts = (function toasts() {
     const here = document.createElement('span');
     here.className = 'here';
     here.textContent = '@';
-    pad.replaceChildren(padButton('north', exits), teleportBtn, padButton('west', exits), here, padButton('east', exits),
+    pad.replaceChildren(notesBtn, padButton('north', exits), teleportBtn, padButton('west', exits), here, padButton('east', exits),
       questsBtn, padButton('south', exits), mapBtn);
     showPlayers(chips);
   }
