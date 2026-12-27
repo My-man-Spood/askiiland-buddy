@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      2.19.0
+// @version      2.20.0
 // @description  XP/hour and time to next level, right-click menus, and tabs with toasts on small screens
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -54,6 +54,18 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '2.20.0',
+    date: '2026-12-27',
+    title: 'Craft X',
+    changes: [
+      'The crafting window has an X button to craft any amount.',
+      'It also opens on all skills from an anvil or fire now, with no skill selected.',
+      'Back from the background and disconnected? Buddy reconnects by itself, without refreshing the page. If you lose the connection any other way, a Reconnect button appears at the top.',
+      'The teleport button is a deeper purple.',
+      'Removed Inspect from the right-click menu of items, as the game\'s Analyze is right there.',
+    ],
+  },
   {
     version: '2.19.0',
     date: '2026-12-27',
@@ -292,6 +304,47 @@ function readInvRow(row) {
   const name = row.querySelector('span')?.textContent.replace(/^·\s*/, '').trim() ?? '';
   row.dataset.qty ??= row.querySelector('.inv-qty')?.textContent.match(/\d+/)?.[0] ?? 0;
   return { row, name, qty: Number(row.dataset.qty) };
+}
+
+// ===== "How many?" =====
+
+// Asks for a number, then calls onOk with it. max is only shown as a hint.
+function askHowMany(question, okLabel, max, onOk) {
+  if (!document.getElementById('buddy-amount-style')) {
+    const style = document.createElement('style');
+    style.id = 'buddy-amount-style';
+    style.textContent = `
+    .buddy-amount p { margin-top: 0; }
+    .buddy-amount input { box-sizing: border-box; width: 100%; margin-bottom: 14px; padding: 7px 10px;
+      border: 1px solid #3c7a50; background: #060a08; color: #6cf08b; font: inherit; }
+    .buddy-amount .yes { border-color: #6cf08b; color: #6cf08b; }`;
+    document.head.append(style);
+  }
+  const dialog = document.createElement('dialog');
+  dialog.className = 'buddy-confirm buddy-amount';
+  dialog.innerHTML = `
+    <form>
+      <p></p>
+      <input type="number" inputmode="numeric" min="1" step="1" required autofocus>
+      <div><button type="button" class="no">Cancel</button><button type="submit" class="yes"></button></div>
+    </form>`;
+  const input = dialog.querySelector('input');
+  dialog.querySelector('p').textContent = question;
+  dialog.querySelector('.yes').textContent = okLabel;
+  input.placeholder = `up to ${max}`;
+  input.setAttribute('aria-label', 'Amount');
+  const dismiss = () => { dialog.close(); dialog.remove(); };
+  dialog.querySelector('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const amount = Number(input.value);
+    dismiss();
+    onOk(amount);
+  });
+  dialog.querySelector('.no').addEventListener('click', dismiss);
+  dialog.addEventListener('keydown', (e) => e.stopPropagation()); // Esc closes only this, not the window behind it
+  dialog.addEventListener('cancel', dismiss); // Esc
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 // ===== Recipes =====
@@ -1002,21 +1055,21 @@ const buddyToasts = (function toasts() {
       return {
         title: name,
         actions: [...uses, ...make, inspect, ...move, typeCommand],
-        // Ours do any amount, and ask before dropping everything.
+        // Ours do any amount, and ask before dropping everything. The game's Analyze replaces our Inspect.
         merge(items) {
           const { use, about, replaced, rest } = sortItems(items, {
             use: /^\W*(use|equip|eat|burn)\b/i,
             about: /analyze|market price/i,
             replaced: /\b(drop|offer|deposit) (1|all)\b/i,
           });
-          return [...(uses.length && use.length ? use : uses), ...make, 'sep', ...about, inspect, 'sep', ...move, 'sep', ...rest, typeCommand];
+          return [...(uses.length && use.length ? use : uses), ...make, 'sep', ...about, 'sep', ...move, 'sep', ...rest, typeCommand];
         },
       };
     },
     '#equip-list .equip-row': (row) => {
       const item = row.querySelector('.equip-item:not(.muted)');
       const name = item?.textContent.trim();
-      return name && { title: name, actions: itemActions(name), merge: (items) => [...items, 'sep', ...itemActions(name)] };
+      return name && { title: name, actions: itemActions(name), merge: (items) => [...items, 'sep', fill(name)] };
     },
     '#players-list .player-row': (row) => {
       const label = row.querySelector('span');
@@ -1511,6 +1564,7 @@ const buddyToasts = (function toasts() {
         if (/^>?\s*stop$/i.test(text)) endTrip(); // you cancelled it
         // Skip blank lines and the echo of your own commands.
         if (line.classList.contains('log-echo') || !text) continue;
+        if (/^Disconnected from server/.test(text)) continue; // has its own box, with a button
         const startsTrip = trackTrip(text, line.className);
         if (!smallScreen.matches || app.dataset.tab === 'terminal' || app.classList.contains('hidden')) continue;
         if (startsTrip) showTrip();
@@ -1912,6 +1966,143 @@ const buddyToasts = (function toasts() {
   new MutationObserver(() => log.querySelectorAll('.buddy-zone').forEach(colorZone)).observe(roomMeta, { childList: true });
 })();
 
+// ===== Reconnect when the connection is lost =====
+
+// Phones pause a tab in the background, which drops the connection. Coming back to it
+// reconnects by itself. Otherwise a button does, so the page needn't be refreshed.
+(function reconnect() {
+  'use strict';
+
+  const app = document.getElementById('app');
+  if (!app) return;
+
+  const QUIET_MS = 12_000;       // the game sends something every second, so this long means it's gone
+  const QUIET_BACK_MS = 4000;    // the same, just after coming back to the tab
+  const BACK_MS = 30_000;        // how long after coming back we may reconnect by ourselves
+  const TRY_MS = 10_000;         // how long an attempt gets
+  const MAX_TRIES = 3;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #buddy-offline { position: fixed; z-index: 9500; top: calc(8px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--red); background: var(--panel);
+      color: var(--text); box-shadow: 0 6px 20px rgba(0, 0, 0, .7); white-space: nowrap; }
+    #buddy-offline button { min-height: 38px; padding: 4px 14px; border: 1px solid var(--green); background: var(--bg); color: var(--green);
+      font: inherit; cursor: pointer; }
+    #buddy-offline:not(.shown), #buddy-offline.trying button { display: none; }
+    #buddy-offline.trying { padding: 8px 14px; }`;
+  document.head.append(style);
+
+  const box = document.createElement('div');
+  box.id = 'buddy-offline';
+  box.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  const button = document.createElement('button');
+  button.type = 'button';
+  box.append(text, button);
+  document.body.append(box);
+
+  let socket = null;       // the one we're listening to
+  let heardAt = Date.now();
+  let backAt = -Infinity;  // when you last came back to the tab
+  let tries = 0;
+  let triedAt = 0;         // when the running attempt began, 0 if there's none
+
+  // The login the game saved for "remember me", which it also uses when the page loads.
+  function savedLogin() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('askiiland_session'));
+      return saved?.username && saved?.token && typeof connectAndLogin === 'function' ? saved : null;
+    } catch { return null; }
+  }
+
+  function listenTo(current) {
+    if (current === socket) return;
+    socket = current;
+    heardAt = Date.now();
+    socket.addEventListener('message', () => { if (socket === current) heardAt = Date.now(); });
+  }
+
+  // The game reports every connection that ends: also the old one, which can take a while to notice
+  // it's dead, and each attempt that fails. Only the one you're playing on matters.
+  const gameLog = window.appendLog;
+  if (typeof gameLog === 'function') {
+    window.appendLog = (line, kind) => {
+      if (/^Disconnected from server/.test(line) && (triedAt || ws?.readyState <= 1)) {
+        const pill = document.getElementById('conn-pill');
+        if (pill && !triedAt) { pill.textContent = '\u25CF online'; pill.className = 'status-pill clickable-pill'; }
+        return;
+      }
+      gameLog(line, kind);
+    };
+  }
+
+  function connect() {
+    const login = savedLogin();
+    if (!login) { location.reload(); return; }
+    triedAt = Date.now();
+    ws?.close();
+    connectAndLogin(login.username, '', 'login', true, login.token); // as the game does when the page loads
+    listenTo(ws);
+    show();
+  }
+
+  function show() {
+    box.classList.add('shown');
+    box.classList.toggle('trying', triedAt > 0);
+    text.textContent = triedAt ? 'Reconnecting\u2026' : 'Disconnected';
+    button.textContent = savedLogin() ? 'Reconnect' : 'Refresh page';
+  }
+
+  function check() {
+    // Logged out, or not logged in yet: nothing to get back to.
+    if (document.visibilityState !== 'visible' || typeof ws === 'undefined' || !ws || app.classList.contains('hidden')) return;
+    listenTo(ws);
+    const now = Date.now();
+
+    if (triedAt) {
+      if (ws.readyState === 1 && heardAt > triedAt) { // we're back
+        triedAt = 0;
+        box.classList.remove('shown');
+        buddyToasts?.show('Reconnected.', 'log-line');
+        return;
+      }
+      // Refused right away: the phone's connection may still be waking up, so wait a little longer each time.
+      if (now - triedAt < (ws.readyState <= 1 ? TRY_MS : 2500 * tries)) return;
+      triedAt = 0; // didn't work
+    } else {
+      const quiet = now - Math.max(heardAt, backAt);
+      if (ws.readyState <= 1 && quiet < (heardAt < backAt ? QUIET_BACK_MS : QUIET_MS)) {
+        box.classList.remove('shown');
+        if (now - backAt > BACK_MS) tries = 0;
+        return;
+      }
+    }
+
+    // By itself only after coming back to the tab. If you were cut off while looking at it, you may
+    // have logged in somewhere else, and the two would keep kicking each other out.
+    if (now - backAt < BACK_MS && tries < MAX_TRIES && savedLogin()) {
+      tries++;
+      connect();
+    } else {
+      show();
+    }
+  }
+
+  button.addEventListener('click', () => connect());
+
+  function cameBack() {
+    if (document.visibilityState !== 'visible') return;
+    backAt = Date.now();
+    tries = 0;
+    check();
+  }
+  document.addEventListener('visibilitychange', cameBack);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) cameBack(); });
+  window.addEventListener('online', cameBack);
+  setInterval(check, 1000);
+})();
+
 // ===== Skill icons =====
 
 (function skillIcons() {
@@ -2235,11 +2426,37 @@ const buddyToasts = (function toasts() {
   // ---- No skill selected: show them all ----
 
   let all = true;
-  const drawOne = window.renderCraftModal; // the game's, for the skill in craftSkillTab
+  const drawGame = window.renderCraftModal; // for the skill in craftSkillTab
   const openWindow = window.openCraftModal;
 
   // In the order of the game's tabs.
   const SKILLS = [['fishing', 'Cook'], ['mining_smithing', 'Smith'], ['wood_fletching', 'Fletch'], ['glyphcraft', 'Glyph'], ['alchemy', 'Alchemy']];
+
+  // ---- X: craft any amount, between the game's x5 and ALL ----
+
+  const VERBS = { fishing: 'cook', mining_smithing: 'smith', wood_fletching: 'fletch', glyphcraft: 'inscribe', alchemy: 'brew' };
+
+  function addAmountButton(row, verb) {
+    const all = [...row.querySelectorAll('.craft-btns-v2 button')].find((btn) => btn.textContent.startsWith('ALL'));
+    const name = row.querySelector('.craft-name')?.textContent.replace(/ \(x\d+\)$/, ''); // "iron whetstone (x3)"
+    if (!all || !name || !verb) return; // can't be crafted now
+    const max = Number(all.textContent.match(/\d+/)?.[0]) || 1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mini-btn';
+    btn.textContent = 'X';
+    btn.title = 'Craft any amount';
+    btn.addEventListener('click', () => askHowMany(`${verb[0].toUpperCase()}${verb.slice(1)} how many ${name}?`, 'Craft', max, (wanted) => {
+      document.dispatchEvent(new CustomEvent('buddy:send', { detail: `${verb} ${name} ${Math.min(wanted, max)}` }));
+      modal.classList.add('hidden'); // like the game's buttons
+    }));
+    all.before(btn);
+  }
+
+  function drawOne() {
+    drawGame();
+    body.querySelectorAll('.craft-row-v2').forEach((row) => addAmountButton(row, VERBS[craftSkillTab]));
+  }
 
   // Has the game draw each skill, and puts the lists together. The rows stay the game's own.
   function drawAll() {
@@ -2269,15 +2486,21 @@ const buddyToasts = (function toasts() {
     if (level) level.textContent = 'ALL SKILLS';
   }
 
-  if (typeof drawOne === 'function' && typeof openWindow === 'function' && typeof craftSkillTab !== 'undefined') {
+  if (typeof drawGame === 'function' && typeof openWindow === 'function' && typeof craftSkillTab !== 'undefined') {
     window.renderCraftModal = () => {
       if (all && recipesCache && currentState) drawAll();
       else drawOne();
       for (const tab of tabs.children) tab.title = tab.classList.contains('active') ? 'Click again to show all skills' : '';
     };
-    // At an anvil or fire it opens on that skill. Otherwise, on all of them.
+    // It opens on all skills, unless you picked one: [BREW ELIXIRS], or a skill's right-click menu.
+    // The room's [CRAFT] button names a skill too, but only by what's in the room.
+    let fromCraftButton = false;
+    document.getElementById('room-quick-actions')?.addEventListener('click', (e) => {
+      fromCraftButton = /CRAFT|KILN/.test(e.target.closest('button')?.textContent ?? '');
+    }, true);
     window.openCraftModal = (skill = null) => {
-      all = !skill;
+      all = !skill || fromCraftButton;
+      fromCraftButton = false;
       return openWindow(skill);
     };
     // Before the game's own click, which redraws.
@@ -2334,11 +2557,7 @@ const buddyToasts = (function toasts() {
       .bank-row-v2 .bank-item-name { white-space: normal; }
       .bank-row-v2 .bank-btn-group { grid-column: 2 / -1; gap: 6px; }
       .bank-row-v2 .mini-btn { padding: 4px 12px; font-size: 12px; }
-    }
-    .buddy-amount p { margin-top: 0; }
-    .buddy-amount input { box-sizing: border-box; width: 100%; margin-bottom: 14px; padding: 7px 10px;
-      border: 1px solid #3c7a50; background: #060a08; color: #6cf08b; font: inherit; }
-    .buddy-amount .yes { border-color: #6cf08b; color: #6cf08b; }`;
+    }`;
   document.head.append(style);
 
   const send = (cmd) => document.dispatchEvent(new CustomEvent('buddy:send', { detail: cmd }));
@@ -2357,33 +2576,12 @@ const buddyToasts = (function toasts() {
       if (verb === 'withdraw' && stored(name)) noRoom(name);
       return;
     }
-    const dialog = document.createElement('dialog');
-    dialog.className = 'buddy-confirm buddy-amount';
-    dialog.innerHTML = `
-      <form>
-        <p></p>
-        <input type="number" inputmode="numeric" min="1" step="1" required autofocus>
-        <div><button type="button" class="no">Cancel</button><button type="submit" class="yes"></button></div>
-      </form>`;
     const label = verb === 'withdraw' ? 'Withdraw' : 'Deposit';
-    const input = dialog.querySelector('input');
-    dialog.querySelector('p').textContent = `${label} how many ${name}?`;
-    dialog.querySelector('.yes').textContent = label;
-    input.placeholder = `up to ${max}`;
-    input.setAttribute('aria-label', 'Amount');
-    const dismiss = () => { dialog.close(); dialog.remove(); };
-    dialog.querySelector('form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const amount = Math.min(Number(input.value), most(verb, name)); // things may have moved since
-      dismiss();
+    askHowMany(`${label} how many ${name}?`, label, max, (wanted) => {
+      const amount = Math.min(wanted, most(verb, name)); // things may have moved since
       if (amount > 0) send(`${verb} ${name} ${amount}`);
       else if (verb === 'withdraw' && stored(name)) noRoom(name);
     });
-    dialog.querySelector('.no').addEventListener('click', dismiss);
-    dialog.addEventListener('keydown', (e) => e.stopPropagation()); // Esc closes only this, not the bank
-    dialog.addEventListener('cancel', dismiss); // Esc
-    document.body.append(dialog);
-    dialog.showModal();
   }
 
   // The game draws 1, 10, ALL, and leaves out 10 and ALL when there are too few.
@@ -2788,7 +2986,7 @@ const buddyToasts = (function toasts() {
     #buddy-quick .south { grid-row: 3; }
     #buddy-quick .map { grid-area: 3 / 3; justify-self: end; padding: 2px 10px; }
     #buddy-quick .quests { grid-area: 3 / 1; justify-self: start; min-width: 38px; padding: 2px 6px; }
-    #buddy-quick .teleport { grid-area: 1 / 3; justify-self: end; padding: 2px 6px; color: #d0a2f7; }
+    #buddy-quick .teleport { grid-area: 1 / 3; justify-self: end; padding: 2px 6px; color: #a865f5; }
     #buddy-quick .notes { grid-area: 1 / 1; justify-self: start; min-width: 38px; padding: 2px 6px; }
     /* The notepad opens above the bar rather than over it. Once dragged, it stays where you put it. */
     #notepad-panel { bottom: var(--buddy-bar-top, 18px); max-height: calc(100dvh - var(--buddy-bar-top, 18px) - 8px); }

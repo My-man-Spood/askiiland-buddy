@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.7.2
+// @version      0.7.3
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -27,6 +27,12 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.7.3',
+      date: '2026-12-27',
+      title: 'Small Touches',
+      changes: ['The teleport button is a deeper purple in all themes.', 'Catacomb: the skill XP bars are white instead of red.'],
+    },
     {
       version: '0.7.2',
       date: '2026-12-27',
@@ -278,7 +284,8 @@
 
       .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--carved); letter-spacing: .03em; }
       .skill-lvl { color: #e8c65a; }
-      .skill-bar, .activity-bar { color: #c9574a; }
+      .skill-bar { color: #e8e6e0; }
+      .activity-bar { color: #c9574a; }
       .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: rgba(98, 99, 100, .28); }
       .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked {
         background: linear-gradient(90deg, rgba(140, 30, 18, .4), rgba(140, 30, 18, .08)); }
@@ -323,7 +330,7 @@
       #buddy-quick button:not(:disabled) { color: #f0ece0; }
       #buddy-quick button.stop { color: #ffb0a3; }
       #buddy-quick button.shop, #buddy-quick button.qa-grab { color: #ffd27f; }
-      #buddy-quick button.teleport { color: #e6cfff; }
+      #buddy-quick button.teleport { color: #c48aff; }
       #buddy-quick button.qa-npc { color: #a9e8f2; }
       #buddy-quick button.qa-combat { color: #ffb0a3; }
       #buddy-quick button .level, #buddy-quick button .count { color: #cfcfcf; }
@@ -568,7 +575,7 @@
       #buddy-quick button:disabled { --line: rgba(205, 211, 214, .16); border-style: solid; background: none; color: #858c90; }
       #buddy-quick button.stop, #buddy-quick button.qa-combat { color: #ffb0a5; }
       #buddy-quick button.shop, #buddy-quick button.qa-grab { color: #f0d79c; }
-      #buddy-quick button.teleport { color: #dcc9ff; }
+      #buddy-quick button.teleport { color: #ab6cf7; }
       #buddy-quick button.qa-npc { color: #b3dcf5; }
       #buddy-quick button .level, #buddy-quick button .count { color: #b9bfc2; }
       #buddy-quick button .players { color: #b3dcf5; }
@@ -799,7 +806,7 @@
       #buddy-quick button:disabled { border: 1px solid transparent; background: none; color: #8a6462; }
       #buddy-quick button.stop, #buddy-quick button.qa-combat { color: #ff8a80; }
       #buddy-quick button.shop, #buddy-quick button.qa-grab { color: #fcee0a; }
-      #buddy-quick button.teleport { color: #dcaaff; }
+      #buddy-quick button.teleport { color: #b05cff; }
       /* No scrolls: still a button, just switched off. Only the empty directions go bare. */
       #buddy-quick button.teleport:disabled { border-image: ${plate('#8f4a4d', 'rgba(30,12,18,.6)')} 24 fill / 8px stretch; color: #94779f; }
       #buddy-quick button .level, #buddy-quick button .count { color: #d5a5a2; }
