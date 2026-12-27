@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.7.1
+// @version      0.7.2
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -27,6 +27,12 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.7.2',
+      date: '2026-12-27',
+      title: 'Right-Click Menu',
+      changes: ['All themes now cover the game\'s new right-click menu (v0.5.4).'],
+    },
     {
       version: '0.7.1',
       date: '2026-12-27',
@@ -295,11 +301,11 @@
       .wmap-route-line { stroke: #c8402f; }
 
       /* Buddy's menu and dialogs, whose colours are fixed */
-      .actx, .actx-sub, .buddy-confirm { border: 1px solid #88898b; background: rgba(7, 7, 8, .97); color: var(--text);
+      .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm { border: 1px solid #88898b; background: rgba(7, 7, 8, .97); color: var(--text);
         box-shadow: 0 0 0 2px #050506, 0 0 0 3px #626364, 0 6px 18px #000; }
-      .actx-title { color: #d6bd80; font-family: var(--carved); border-color: #4e4f51; }
-      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button { background: #4a130c; color: #ffd97a; }
-      .actx button:disabled { color: #5f6061; }
+      .actx-title, .ctx-hdr { color: #d6bd80; font-family: var(--carved); border-color: #4e4f51; }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-item:not(:disabled):hover { background: #4a130c; color: #ffd97a; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #5f6061; }
       .buddy-confirm label { color: var(--muted); }
       .buddy-confirm .yes { color: #ff8a70; }
       .buddy-amount input { border-color: #4e4f51; background: #070708; color: #e6e2d6; }
@@ -543,12 +549,12 @@
       .wmap-route-line { stroke: #f0f2f2; }
 
       /* Buddy's menu, dialogs and bar, whose colours are fixed */
-      .actx, .actx-sub, .buddy-confirm { border: 1px solid #8b9296; background: rgba(8, 10, 13, .96); color: var(--text);
+      .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm { border: 1px solid #8b9296; background: rgba(8, 10, 13, .96); color: var(--text);
         box-shadow: 0 0 0 3px #080a0d, 0 0 0 4px #4a5156, 0 6px 18px #000; }
-      .actx-title { color: #fff; font-family: var(--narrow); font-size: 15px; letter-spacing: .1em; text-transform: uppercase; border-color: #596065; }
-      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button { color: #fff;
+      .actx-title, .ctx-hdr { color: #fff; font-family: var(--narrow); font-size: 15px; letter-spacing: .1em; text-transform: uppercase; border-color: #596065; }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-item:not(:disabled):hover { color: #fff;
         background: linear-gradient(90deg, rgba(214, 224, 230, .34), rgba(214, 224, 230, .06)); }
-      .actx button:disabled { color: #6c7377; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #6c7377; }
       .buddy-confirm label { color: var(--muted); }
       .buddy-confirm .yes { color: #ff9c8d; }
       .buddy-amount input { border-color: #596065; background: #07090b; color: #f0f2f2; }
@@ -776,11 +782,11 @@
       .wmap-route-line { stroke: #fcee0a; }
 
       /* Buddy's menu, dialogs and bar, whose colours are fixed */
-      .actx, .actx-sub, .buddy-confirm { border: 1px solid #d8433d; border-left-width: 3px; background: rgba(12, 7, 11, .97); color: var(--text);
+      .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm { border: 1px solid #d8433d; border-left-width: 3px; background: rgba(12, 7, 11, .97); color: var(--text);
         box-shadow: 0 0 18px rgba(216, 67, 61, .3), 0 6px 18px #000; }
-      .actx-title { color: #ff5f55; font-family: var(--tech); font-weight: 700; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; border-color: #6b2a2b; }
-      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button { background: #fcee0a; color: #120c02; }
-      .actx button:disabled { color: #8a6462; }
+      .actx-title, .ctx-hdr { color: #ff5f55; font-family: var(--tech); font-weight: 700; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; border-color: #6b2a2b; }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-item:not(:disabled):hover { background: #fcee0a; color: #120c02; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #8a6462; }
       .buddy-confirm label { color: var(--muted); }
       .buddy-confirm .yes { color: #ff8a80; }
       .buddy-amount input { border-color: #6b2a2b; background: #08060a; color: #e9feff; }
