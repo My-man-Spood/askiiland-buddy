@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.7.3
+// @version      0.8.0
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -27,6 +27,13 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.8.0',
+      date: '2026-12-27',
+      title: 'Ready for Buddy 3',
+      changes: ['All themes fit askiiland-buddy\'s new phone layout: its round buffs sit between the orb and the sun in Catacomb, and beside the sun or moon in Norse and Punky.',
+        'Punky: buttons and text are a warm off-white, so the cyan of buff items stands out. Titles and accents are still cyan.'],
+    },
     {
       version: '0.7.3',
       date: '2026-12-27',
@@ -341,6 +348,12 @@
 
       @media (max-width: 980px) {
         .panel, .modal-box, .login-box, #buddy-quick { border-width: 8px; border-image-width: 9px; }
+        /* Buddy's phone layout: the buffs between the orb and the sun */
+        .buddy-phone { --buddy-font: var(--carved); }
+        #buddy-top .vitals-bar { min-height: 0; padding: 4px; }
+        #buddy-top .vitals:has(#buddy-buffs:not(:empty)) .vitals-bar > .cold-pill:not(#time-pill) { margin-top: 2px; }
+        #buddy-top #time-pill { margin-left: auto; }
+        #buddy-buffs { position: absolute; top: 0; left: 92px; right: 74px; height: 88px; align-content: center; justify-content: center; padding: 0; }
       }`,
 
     start: followVitals,
@@ -582,6 +595,11 @@
 
       @media (max-width: 980px) {
         .panel, .modal-box, .login-box, #buddy-quick { border-width: 8px; border-image-width: 18px; }
+        /* Buddy's phone layout: the buffs on the sun's line */
+        .buddy-phone { --buddy-font: var(--narrow); }
+        #buddy-play h2, #buddy-activity b { font-size: 16px; }
+        #buddy-top .vitals-bar { padding-bottom: 8px; }
+        #buddy-buffs { position: absolute; top: 42px; left: 12px; gap: 6px; padding: 0; }
         #buddy-tabs button { background-color: rgba(7, 9, 11, .8); }
         #buddy-quick .pad button { font-size: 11.5px; letter-spacing: 0; }
         #buddy-quick .pad .north, #buddy-quick .pad .teleport { font-size: 10.5px; }
@@ -683,7 +701,7 @@
       @font-face { font-family: AskiiTech; src: url("${TECH_FONT_BOLD}") format("woff2"); font-weight: 600 900; }`,
     css: `
       --bg: #08060a; --panel: #100a0e; --border: #6b2a2b; --border-bright: #d8433d;
-      --text: #d3eef0; --muted: #b98582; --green: #5ef6ff; --amber: #fcee0a; --cyan: #5ef6ff; --red: #ff5f55;
+      --text: #f1dfda; --muted: #b98582; --green: #5ef6ff; --amber: #fcee0a; --cyan: #5ef6ff; --red: #ff5f55;
       --tech: AskiiTech, "Bahnschrift", "Arial Narrow", sans-serif;
       --plate: ${plate('#a8393a', 'rgba(60,16,20,.62)')};
       --plate-hot: ${plate('#5ef6ff', 'rgba(20,74,82,.75)')};
@@ -717,11 +735,11 @@
       .rule-fill { height: 5px; border: 0; background: linear-gradient(#6b2a2b, #6b2a2b) 0 2px / 100% 1px no-repeat, linear-gradient(#d8433d, #d8433d) right / 18px 3px no-repeat; }
       .rule-fill, .rule-fill::before { color: transparent; }
 
-      /* Buttons: small cut plates, cyan under the mouse, yellow when chosen */
+      /* Buttons: small cut plates, off-white as cyan is for buffs, cyan edges under the mouse, yellow when chosen */
       .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
       .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--plate) 24 fill / 8px stretch; border-radius: 0; background: none;
-        color: #8df4fa; font-family: var(--tech); font-weight: 700; letter-spacing: .04em; text-shadow: none; }
+        color: #f7dcd4; font-family: var(--tech); font-weight: 700; letter-spacing: .04em; text-shadow: none; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 14px; line-height: 1.3; text-transform: uppercase; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 3px 10px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
@@ -756,8 +774,8 @@
         background-image: linear-gradient(rgba(216, 67, 61, .07) 1px, transparent 1px), linear-gradient(90deg, rgba(216, 67, 61, .07) 1px, transparent 1px); background-size: 14px 14px; }
       .cmd-bar { border-top: 1px solid #6b2a2b; }
       .modal-search-row, .login-row { border: 1px solid #6b2a2b; border-left: 3px solid #d8433d; }
-      .terminal-log, .chat-log { color: #d3eef0; }
-      input, select, textarea { color: #e9feff; caret-color: #fcee0a; accent-color: #fcee0a; }
+      .terminal-log, .chat-log { color: #f1dfda; }
+      input, select, textarea { color: #fff3ef; caret-color: #fcee0a; accent-color: #fcee0a; }
       input::placeholder { color: #96696a; }
       select, select option { background-color: #160b10; }
       .prompt-glyph { color: #fcee0a; }
@@ -768,7 +786,7 @@
       .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: rgba(216, 67, 61, .25); }
       .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked {
         background: linear-gradient(90deg, rgba(216, 67, 61, .5), rgba(216, 67, 61, .1)); }
-      .equip-item:not(.muted) { color: #5ef6ff; }
+      .equip-item:not(.muted) { color: #f7dcd4; }
       .buff-pill, .status-pill, .spark-pill { border-color: #6b2a2b; border-radius: 0; background-color: rgba(4, 2, 6, .5); }
 
       .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
@@ -781,7 +799,7 @@
       /* The game's notepad */
       .notepad-panel { border: 1px solid #d8433d; border-left-width: 3px; background: rgba(12, 7, 11, .95);
         box-shadow: 0 0 18px rgba(216, 67, 61, .3), 0 6px 18px #000; }
-      .notepad-text, .notepad-text:focus { background: rgba(4, 2, 6, .35); color: #d3eef0; }
+      .notepad-text, .notepad-text:focus { background: rgba(4, 2, 6, .35); color: #f1dfda; }
 
       /* World map: a satellite feed */
       .wmap-bg-canvas { filter: saturate(.7) contrast(1.15) brightness(.85); }
@@ -796,7 +814,7 @@
       .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #8a6462; }
       .buddy-confirm label { color: var(--muted); }
       .buddy-confirm .yes { color: #ff8a80; }
-      .buddy-amount input { border-color: #6b2a2b; background: #08060a; color: #e9feff; }
+      .buddy-amount input { border-color: #6b2a2b; background: #08060a; color: #fff3ef; }
 
       .buddy-pill { --pill: #d8433d; border-radius: 0; background-color: rgba(4, 2, 6, .5); color: #ff8a80; font-family: var(--tech); font-weight: 700; }
       .buddy-pill[aria-pressed="true"] { background-color: #d8433d; color: #0c070b; }
@@ -814,6 +832,11 @@
 
       @media (max-width: 980px) {
         .panel, .modal-box, .login-box, #buddy-quick { border-width: 8px; border-image-width: 22px; }
+        /* Buddy's phone layout: the buffs on the sun's line */
+        .buddy-phone { --buddy-font: var(--tech); }
+        #buddy-play h2, #buddy-activity b { font-size: 16px; }
+        #buddy-top .vitals-bar { padding-bottom: 8px; }
+        #buddy-buffs { position: absolute; top: 48px; left: 12px; gap: 6px; padding: 0; }
         #buddy-quick .pad button { font-size: 11.5px; line-height: 1.15; letter-spacing: 0; }
         #buddy-quick .pad .north, #buddy-quick .pad .teleport { font-size: 10.5px; }
       }`,
