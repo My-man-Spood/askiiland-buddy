@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      3.2.0
+// @version      3.2.1
 // @description  XP/hour and time to next level, right-click menus, and a layout for phones
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -53,6 +53,15 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '3.2.1',
+    date: '2026-12-27',
+    title: 'Clockwise',
+    changes: [
+      'On phones, the rings around your buffs now empty clockwise.',
+      'The menu on phones has the game\'s icons again: the star for buffs, the cog for options and the ladybug for bugs.',
+    ],
+  },
   {
     version: '3.2.0',
     date: '2026-12-27',
@@ -3425,7 +3434,7 @@ const buddyQuick = (function quickActions() {
       #buddy-buffs { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 14px 8px; }
       #buddy-buffs:empty { display: none; }
       #buddy-buffs button { --rim: var(--green); position: relative; flex: none; width: 36px; height: 36px; padding: 0; border: 0;
-        border-radius: 50%; background: conic-gradient(var(--rim) var(--left), rgba(0, 0, 0, .6) 0); color: var(--text);
+        border-radius: 50%; background: conic-gradient(rgba(0, 0, 0, .6) calc(100% - var(--left)), var(--rim) 0); color: var(--text);
         font: 16px/36px sans-serif; text-align: center; cursor: pointer; }
       #buddy-buffs button::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: #101210; }
       #buddy-buffs button.low { --rim: #ff5a4a; box-shadow: 0 0 12px #ff5a4a; }
@@ -3617,12 +3626,12 @@ const buddyQuick = (function quickActions() {
   const more = make('section', { id: 'buddy-more', className: 'panel' }, make('div', { className: 'choices' },
     logBtn,
     button('ascii-btn', 'This place', () => openTab('place')),
-    button('ascii-btn', 'All buffs', () => press('open-buffs-btn')),
+    button('ascii-btn', '\u2726 All buffs', () => press('open-buffs-btn')),
     button('ascii-btn', 'Rankings', () => press('open-ranks-btn')),
     button('ascii-btn', 'Players online', () => press('conn-pill')),
-    button('ascii-btn', 'Options', () => press('open-options-btn')),
+    button('ascii-btn', '\u2699\uFE0F Options', () => press('open-options-btn')),
     button('ascii-btn', 'Patch notes', () => press('open-patch-btn')),
-    button('ascii-btn', 'Report a bug', () => press('open-feedback-btn')),
+    button('ascii-btn', '\u{1F41E} Report a bug', () => press('open-feedback-btn')),
     button('ascii-btn', 'Log out', () => press('logout-btn'))));
 
   app.append(top, activity, more);
@@ -3873,6 +3882,7 @@ const buddyQuick = (function quickActions() {
       let section = sections.get(name);
       if (!section) {
         section = { el: make('section', { className: ['Event', 'People'].includes(name) ? 'wide' : '' }, make('h2', {}, name), make('div', { className: 'buttons' })), key: null };
+        section.el.dataset.name = name; // for themes
         if (name === 'People') section.el.firstChild.append(crowdLink);
         sections.set(name, section);
       }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.8.1
+// @version      0.11.0
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -20,6 +20,8 @@
 //          styles. Never set `display` or `position` on something the game hides or
 //          places: this would outrank that too.
 //   fonts  optional @font-face rules, which can't be nested
+//   letters        the theme's font as [url, weights], for running text and the console
+//   themedConsole  true to have the console in that font unless the player says otherwise
 //   start  optional function for what CSS can't do. Returns a function that undoes it.
 
 (function themesOfAskiiland() {
@@ -27,6 +29,27 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.11.0',
+      date: '2026-12-27',
+      title: 'Harvest',
+      changes: ['A new theme, Valley: cream paper in wooden frames, an upright health bar, and a small farm in the background with a light on at night.'],
+    },
+    {
+      version: '0.10.0',
+      date: '2026-12-27',
+      title: 'Until Morning',
+      changes: ['A new theme, Tarnished: ash-grey letters on black smoke, faint lines, and a great golden tree far behind it all.'],
+    },
+    {
+      version: '0.9.0',
+      date: '2026-12-27',
+      title: 'Block by Block',
+      changes: ['A new theme, Cubic: light grey windows, smooth stone buttons and pixel letters, in front of a world made of blocks that gets dark at night.',
+        'Your health is a row of ten hearts, and on phones the open tab is a block of grass.',
+        'Item menus are dark purple, the notepad is a book, and grab events are a block of gold.',
+        'New option: the terminal and chat can use the theme\'s font. It\'s on for Cubic and off for the others, and maps still line up.'],
+    },
     {
       version: '0.8.1',
       date: '2026-12-27',
@@ -106,6 +129,8 @@
       const share = Math.min(1, hp / max);
       set('--life', `${Math.round(share * 100)}%`);
       set('--share', share.toFixed(2));
+      set('--halves', String(Math.ceil(share * 20))); // half hearts
+      set('--letters', String(life.textContent.trim().length)); // to leave room for them
     };
     const observer = new MutationObserver(update);
     observer.observe(life, { childList: true, characterData: true, subtree: true });
@@ -126,7 +151,33 @@
       timeObserver.disconnect();
       bar.style.removeProperty('--life');
       bar.style.removeProperty('--share');
+      bar.style.removeProperty('--halves');
+      bar.style.removeProperty('--letters');
     };
+  }
+
+  // For a console in the theme's font: marks what's drawn with letters, like the
+  // map command's answer, as that only lines up when they're all as wide.
+  function markGrids() {
+    const log = document.getElementById('terminal-log');
+    if (!log) return () => {};
+    let drawing = '';
+    // Buddy shows long answers in a window, a paragraph for each row.
+    const copies = new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((row) => {
+      if (row.nodeName === 'P' && row.textContent.trim() && drawing.includes(row.textContent)) row.classList.add('askii-grid');
+    })));
+    const mark = (line) => {
+      const text = line.textContent ?? '';
+      if (line.nodeType !== 1 || !text.includes('\n') || !/[\u2500-\u257F]|\S {3,}\S/.test(text)) return;
+      line.classList.add('askii-grid');
+      drawing = text;
+      const buddyAnswer = document.getElementById('buddy-answer');
+      if (buddyAnswer) copies.observe(buddyAnswer, { childList: true, subtree: true });
+    };
+    log.childNodes.forEach(mark);
+    const observer = new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach(mark)));
+    observer.observe(log, { childList: true });
+    return () => { observer.disconnect(); copies.disconnect(); };
   }
 
   // ===== Catacomb: cold grey stone, iron frames, blood and gold =====
@@ -198,6 +249,7 @@
   const catacomb = {
     id: 'catacomb',
     name: 'Catacomb',
+    letters: [[CARVED_FONT, '100 900']],
     fonts: `@font-face { font-family: AskiiCarved; src: url("${CARVED_FONT}") format("woff2"); font-weight: 100 900; }`,
     css: `
       --bg: #09090a; --panel: #131314; --border: #3e3f40; --border-bright: #88898b;
@@ -476,6 +528,7 @@
   const norse = {
     id: 'norse',
     name: 'Norse',
+    letters: [[NARROW_FONT, '400 700']],
     fonts: `@font-face { font-family: AskiiNarrow; src: url("${NARROW_FONT}") format("woff2"); font-weight: 400 700; }`,
     css: `
       --bg: #07090b; --panel: #0c0f12; --border: #3b4146; --border-bright: #8b9296;
@@ -726,6 +779,7 @@
   const punky = {
     id: 'punky',
     name: 'Punky',
+    letters: [[TECH_FONT, '100 500'], [TECH_FONT_BOLD, '600 900']],
     fonts: `@font-face { font-family: AskiiTech; src: url("${TECH_FONT}") format("woff2"); font-weight: 100 500; }
       @font-face { font-family: AskiiTech; src: url("${TECH_FONT_BOLD}") format("woff2"); font-weight: 600 900; }`,
     css: `
@@ -875,7 +929,952 @@
     start: followVitals,
   };
 
-  const THEMES = [catacomb, norse, punky];
+  // ===== Cubic: a blocky world behind light grey windows, stone buttons and pixel hearts =====
+
+  // Runs of the same colour become one rectangle.
+  const pixelRow = (cells, y, colors) => {
+    let out = '';
+    for (let x = 0; x < cells.length;) {
+      let end = x + 1;
+      while (end < cells.length && cells[end] === cells[x]) end++;
+      if (colors[cells[x]]) out += `<rect x="${x}" y="${y}" width="${end - x}" height="1" fill="${colors[cells[x]]}"/>`;
+      x = end;
+    }
+    return out;
+  };
+  const pixels = (width, height, scale, markup) => svg(`<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges">${markup}</svg>`);
+  // A picture from rows of letters, one per pixel. A letter without a colour is see-through.
+  const sprite = (rows, colors, scale = 2) => pixels(rows[0].length, rows.length, scale, rows.map((row, y) => pixelRow([...row], y, colors)).join(''));
+  // Speckles like on a block. The first shade is used most.
+  const speckles = (seed, shades, width = 16, height = 16) => {
+    const random = seeded(seed);
+    return Array.from({ length: height }, (_, y) => pixelRow(Array.from({ length: width }, () =>
+      (random() < 0.45 ? 0 : Math.floor(random() * shades.length))), y, shades)).join('');
+  };
+  const blockSide = (seed, shades) => pixels(16, 16, 2, speckles(seed, shades));
+
+  const STONE = ['#737373', '#6c6c6c', '#7b7b7b', '#686868'];
+  const DIRT = ['#79553a', '#866043', '#593d29', '#6c4b33', '#966c4a'];
+  const GRASS = ['#6aa84a', '#5d9a3f', '#78b856', '#528a37'];
+  // Grass hanging over dirt, for the open tab. Tiles sideways.
+  const grassEdge = (() => {
+    const random = seeded(9);
+    const drops = Array.from({ length: 16 }, () => 3 + Math.floor(random() * 3));
+    return pixels(16, 6, 2, Array.from({ length: 6 }, (_, y) =>
+      pixelRow(Array.from({ length: 16 }, (_, x) => (y < drops[x] ? Math.floor(random() * 4) : 9)), y, GRASS)).join(''));
+  })();
+
+  // A window: black outline with its corners off, lit from the top left.
+  const pixelFrame = (fill, light, dark) => sprite([
+    '.oooooooooo.', 'olllllllllfo', 'ollllllllfdo', ...Array(6).fill('ollffffffddo'), 'olfddddddddo', 'ofdddddddddo', '.oooooooooo.',
+  ], { o: '#000', l: light, d: dark, f: fill });
+
+  // One of a row: the last column is the first of the next.
+  const heart = (red, shine) => sprite(['.ooo.ooo', 'orrrorrr', 'orwrrrrr', 'orrrrrrr', '.orrrrro', '..orrro.', '...oro..', '....o...'],
+    { o: '#1a0606', r: red, w: shine });
+
+  const blockSun = sprite(['llllllll', 'lyyyyyyl', 'lywwwwyl', 'lywwwwyl', 'lywwwwyl', 'lywwwwyl', 'lyyyyyyl', 'llllllll'], { l: '#f9d64a', y: '#ffe97a', w: '#fffbe0' }, 4);
+  const blockMoon = sprite(['llllllll', 'lwwwwgwl', 'lwggwwwl', 'lwggwwwl', 'lwwwwwgl', 'lgwwggwl', 'lwwwggwl', 'llllllll'], { l: '#aeb9cc', w: '#e3e9f3', g: '#bcc6d8' }, 4);
+
+  // The view: stepped hills in haze, then blocks of grass, dirt and stone with a few trees.
+  const blockWorld = (night) => {
+    const random = seeded(31);
+    const block = 50;
+    const tile = (id, seed, shades) => `<pattern id="${id}" width="${block}" height="${block}" patternUnits="userSpaceOnUse"><g transform="scale(${block / 16})">${speckles(seed, shades)}</g></pattern>`;
+    const box = (x, y, w, h, fill, more = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${more}/>`;
+    const skies = ['#6fa3f0', '#7dadf3', '#8cb8f6', '#9cc3f8', '#adcffa', '#bfdbfc'];
+    let out = skies.map((color, i) => box(0, i * 110, 1600, i === 5 ? 350 : 110, color)).join('');
+    if (night) {
+      out = box(0, 0, 1600, 900, '#0a0e22') + box(0, 420, 1600, 480, '#111734')
+        + Array.from({ length: 90 }, () => { const s = random() < 0.2 ? 5 : 3; return box(Math.floor(random() * 1600), Math.floor(random() * 480), s, s, '#fff', `opacity="${(0.35 + random() * 0.6).toFixed(2)}"`); }).join('');
+    }
+    // Clouds: a few flat boxes each
+    for (let i = 0; i < 7; i++) {
+      const x = Math.floor(random() * 32) * 50;
+      const y = 60 + Math.floor(random() * 5) * 50;
+      out += `<g fill="#fff" opacity="${night ? 0.08 : 0.8}">${box(x, y, 250, 25, '#fff')}${box(x + 50, y - 25, 125, 25, '#fff')}${box(x + 25, y + 25, 150, 25, '#fff')}</g>`;
+    }
+    // Hills: steps of one block up or down
+    const hills = (step, base, swing, color, bend) => {
+      let path = `M0 900V${base}`;
+      for (let x = 0; x < 1600; x += step) path += `V${base - Math.round((Math.sin(x / bend) + Math.sin(x / (bend * 0.43) + 2)) * swing / step) * step}h${step}`;
+      return `<path d="${path}V900Z" fill="${color}"/>`;
+    };
+    out += hills(25, 560, 90, night ? '#1a2446' : '#8fb7c9', 210) + hills(25, 640, 70, night ? '#16203a' : '#79a98c', 150);
+    // The ground, column by column
+    const top = (i) => 700 - Math.round((Math.sin(i / 4.2) + Math.sin(i / 1.9 + 1) * 0.5) * 1.6) * block;
+    let ground = '';
+    for (let i = 0; i < 32; i++) {
+      const [x, y] = [i * block, top(i)];
+      ground += box(x, y, block, 900 - y, 'url(#s)') + box(x, y, block, block * 3, 'url(#d)') + box(x, y, block, 16, 'url(#g)')
+        + [0, 1, 2, 3, 4].map((k) => box(x + k * 10, y + 16, 10, 3 + Math.floor(random() * 3) * 4, '#5d9a3f')).join('');
+    }
+    for (const i of [3, 9, 17, 23, 29]) {
+      const [x, y] = [i * block, top(i)];
+      ground += box(x, y - block * 4, block, block * 4, 'url(#w)') + box(x - block * 2, y - block * 4, block * 5, block * 2, 'url(#l)') + box(x - block, y - block * 6, block * 3, block * 2, 'url(#l)');
+    }
+    return svg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" shape-rendering="crispEdges">
+      <defs>${tile('g', 5, GRASS)}${tile('d', 6, DIRT)}${tile('s', 7, STONE)}${tile('w', 8, ['#5b4426', '#6b5130', '#4a371e'])}${tile('l', 11, ['#3c7a26', '#2f6a1c', '#4b8c33', '#27591a'])}</defs>
+      ${out}${ground}${night ? box(0, 0, 1600, 900, '#050a24', 'opacity=".55"') : ''}</svg>`);
+  };
+
+  // Monocraft (c) 2022 Idrees Hassan, github.com/IdreesInc/Monocraft, under the SIL Open Font License 1.1
+  // (openfontlicense.org). Cut down to Latin, with narrow letters made narrow, and prepared like the ones above.
+  const PIXEL_FONT = 'data:font/woff2;base64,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';
+
+  const cubic = {
+    id: 'cubic',
+    name: 'Cubic',
+    letters: [[PIXEL_FONT, '100 900']],
+    themedConsole: true,
+    fonts: `@font-face { font-family: AskiiPixel; src: url("${PIXEL_FONT}") format("woff2"); font-weight: 100 900; }`,
+    css: `
+      --bg: #2b2b2b; --panel: #2f2f2f; --border: #555; --border-bright: #8b8b8b;
+      --text: #fff; --muted: #b8b8b8; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --red: #ff5555;
+      --pixel: AskiiPixel, "JetBrains Mono", "Courier New", monospace; --pixel-text: AskiiText, "JetBrains Mono", "Courier New", monospace; --grid: "JetBrains Mono", "Courier New", monospace;
+      --window: ${pixelFrame('#c6c6c6', '#fff', '#555')};
+      --stone: ${blockSide(4, ['#6f6f6f', '#717171', '#6d6d6d'])}; /* almost flat */
+      --dirt: ${blockSide(6, DIRT)};
+      --grass: ${grassEdge};
+      --emerald: ${blockSide(12, ['#3c8527', '#3e8829', '#3a8226'])};
+      --gold: ${blockSide(13, ['#f2c637', '#f5cb40', '#efc02f'])};
+      --raised: inset 0 2px 0 rgba(255, 255, 255, .36), inset 2px 0 0 rgba(255, 255, 255, .2), inset 0 -3px 0 rgba(0, 0, 0, .3), inset -2px 0 0 rgba(0, 0, 0, .16);
+      --slot: inset 2px 2px 0 #373737, inset -2px -2px 0 #fff;
+      color-scheme: dark;
+      scrollbar-color: #8b8b8b transparent;
+
+      /* The view gets a layer of its own, so the browser only draws it once. */
+      body { --bg: #2b2b2b; --panel: #2f2f2f; --panel-2: #3c3c3c; --border: #555; --border-bright: #8b8b8b;
+        --view: ${blockWorld(false)};
+        background: none !important; color: var(--text); font-family: var(--pixel-text); }
+      body.world-night:not(.opt-no-tint) { --view: ${blockWorld(true)}; }
+      body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; will-change: transform;
+        background: var(--view) center bottom / cover; }
+
+      /* Light grey windows, with dark text on them... */
+      .panel, .modal-box, .login-box, #buddy-quick, .notepad-panel { border: 12px solid transparent; border-image: var(--window) 8 fill / 8px stretch; border-radius: 0;
+        background: none; box-shadow: none; outline: 0; }
+      .panel, .modal-box, .login-box, #buddy-quick { --panel: #c6c6c6; --text: #303030; --muted: #555; --green: #256b12; --amber: #7a4b00; --cyan: #0b5a78; --red: #a01818; color: #303030; }
+      .modal-backdrop { background-color: rgba(0, 0, 0, .6); }
+      .overlay { background-color: transparent; }
+      /* ...and dark wells sunk into them, for everything the game writes in light colours. */
+      .terminal-log, .chat-log, .skills-list, .inv-list, .players-list, .activity-box, .ascii-view, .cmd-bar, .modal-body,
+      .modal-search-row, .login-row, .room-meta, #buddy-console, .garden-panel, .well-panel, #world-event-banner {
+        --panel: #2f2f2f; --text: #fff; --muted: #b8b8b8; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --red: #ff6b6b; color: #fff;
+        border: 0; border-radius: 0; background-color: #2f2f2f; background-image: none; box-shadow: var(--slot); }
+      .skills-list, .inv-list, .players-list, .room-meta { padding: 6px 9px; }
+
+      .panel-header { border: 0; background: none; }
+      .box-title, .sub-title, .login-hint, .stall-section-title, .buffs-sec-title, .garden-title, .well-title,
+      .quest-header, .craft-cat-hdr, .bank-pane-head-row, .notepad-hdr, .guide-tooltip-title, .atlas-hc-title { font-family: var(--pixel); font-weight: 400; }
+      .box-title, .box-title span { color: #303030; font-size: 18px; line-height: 1.2; text-shadow: none; }
+      .sub-title { color: #303030; font-size: 13.5px; }
+      .rule-fill { height: 2px; border: 0; background: #8b8b8b; box-shadow: 0 2px 0 #fff; }
+      .rule-fill, .rule-fill::before { color: transparent; }
+
+      /* Buttons: stone, blue under the mouse, green when chosen */
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
+      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+        --muted: #d8d8d8; --green: #80ff20; --amber: #ffd83d; --cyan: #7dfcff; --red: #ff9a9a;
+        border: 2px solid #000; border-radius: 0; background: var(--stone) #737373; box-shadow: var(--raised);
+        color: #fff; font-family: var(--pixel); font-weight: 400; letter-spacing: 0; text-shadow: .12em .12em 0 #2c2c2c; }
+      .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 13.5px; }
+      .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 3px 8px; }
+      .mini-btn, .inv-act-btn { border-width: 1px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), inset 0 -2px 0 rgba(0, 0, 0, .3); }
+      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
+      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
+        background: linear-gradient(rgba(98, 118, 220, .5), rgba(98, 118, 220, .5)), var(--stone) #7e88bf; color: #ffffa0; }
+      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active, #buddy-tabs button.active {
+        background: var(--emerald) #3f8f2b; color: #fff; text-decoration: none; }
+      button:active { filter: brightness(.85); }
+      button:disabled { background: #3b3b3b; color: #9a9a9a; box-shadow: none; }
+      button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 0; }
+
+      /* Health: ten hearts, by halves */
+      .vitals-bar { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; padding: 8px 10px 4px; border: 0; background: none; }
+      #player-hp { position: relative; flex: 0 0 100%; box-sizing: border-box; height: 18px; padding-left: 172px; color: #8c1212; white-space: nowrap; font: 400 14px/18px var(--pixel); }
+      #player-hp::before, #player-hp::after { content: ""; position: absolute; left: 0; top: 1px; width: 162px; height: 16px; background: ${heart('#3d3d3d', '#3d3d3d')} repeat-x; }
+      #player-hp::after { width: calc(var(--halves, 20) * 8px + 1px); background-image: ${heart('#ff1313', '#ffc8c8')}; }
+      .vitals-sep { visibility: hidden; width: 0; font-size: 0; margin: 0 -8px 0 0; }
+      #player-gold { color: #7a4b00; font: 400 16px var(--pixel); }
+      .cold-pill { order: 2; margin: 0; }
+      #time-pill { order: 1; margin: 0 0 0 auto; padding: 0 0 0 38px; border: 0; color: #303030; white-space: nowrap;
+        font: 400 14px/32px var(--pixel); background: ${blockSun} left center / 32px no-repeat; }
+      body.world-night #time-pill { background-image: ${blockMoon}; }
+
+      input, select, textarea { color: #fff; caret-color: #fff; accent-color: #3f8f2b; }
+      input::placeholder { color: #8f8f8f; }
+      select, select option { background-color: #2f2f2f; color: #fff; }
+      .prompt-glyph { color: #fff; }
+
+      .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--pixel); }
+      .skill-lvl { color: #80ff20; font-family: var(--pixel); text-shadow: 1px 1px 0 #000; }
+      .skill-bar, .activity-bar { color: #80ff20; }
+      .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: rgba(255, 255, 255, .1); }
+      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked { background: rgba(255, 255, 255, .2); }
+      .equip-item:not(.muted) { color: #55ffff; }
+      .buff-pill, .status-pill, .spark-pill { --text: #fff; --muted: #ccc; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; border: 1px solid #000; border-radius: 0; background-color: #2f2f2f; }
+
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .patch-section {
+        --panel: #2f2f2f; --text: #fff; --muted: #b8b8b8; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --red: #ff6b6b;
+        border: 2px solid #1c1c1c; border-radius: 0; background-color: #3c3c3c; color: #fff; }
+      .ascii-table th { color: #ffd83d; border-color: #555; font-family: var(--pixel-text); font-weight: 400; }
+      .ascii-table td { border-color: rgba(255, 255, 255, .1); }
+
+      /* The game's notepad: a book */
+      .notepad-panel { --text: #2b1d0e; --muted: #7a6748; color: #2b1d0e; border-image-source: ${pixelFrame('#f3e6c4', '#fffaf0', '#c2a877')}; }
+      .notepad-hdr { background: none; border-color: #c2a877; color: #2b1d0e; }
+      .notepad-text, .notepad-text:focus { background: none; color: #2b1d0e; caret-color: #2b1d0e; }
+
+      /* Everything is in pixel letters, but for what's drawn with letters. */
+      #buddy-toasts button, .room-meta, .inv-row, .player-row, .ascii-table, input, textarea, select { font-family: var(--pixel-text); }
+      .terminal-log, .chat-log, #buddy-console { text-shadow: 1px 1px 0 rgba(0, 0, 0, .7); }
+      .ascii-view, .login-banner, .skill-bar, .activity-bar { font-family: var(--grid); }
+
+      .wmap-route-line { stroke: #fff; }
+
+      /* Menus and dialogs: the dark purple of an item's description */
+      .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm, .guide-tooltip { --text: #fff; --muted: #a8a8a8; border: 2px solid; border-image: linear-gradient(#5000ff, #28007f) 1; border-radius: 0;
+        background: rgba(16, 0, 16, .96); color: #fff; box-shadow: 0 0 0 2px #100010; }
+      #buddy-toasts button { border: 2px solid #28007f; background: rgba(16, 0, 16, .96); box-shadow: 0 0 0 2px #100010; }
+      #buddy-toasts button.action { border-color: rgb(var(--accent)); }
+      .actx-title, .ctx-hdr { color: #ffff55; font-family: var(--pixel); font-weight: 400; border-color: #28007f; }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-item:not(:disabled):hover { background: #3a1a6e; color: #ffffa0; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { background: none; color: #7a7a7a; }
+      .buddy-confirm label { color: #a8a8a8; }
+      .buddy-confirm .yes { color: #ff9a9a; }
+      .buddy-amount input { border: 2px solid #a0a0a0; background: #000; color: #fff; }
+
+      .buddy-pill { --pill: #555; border-radius: 0; background-color: transparent; font-family: var(--pixel); }
+      .buddy-pill[aria-pressed="true"] { background-color: #555; color: #fff; }
+      #buddy-options .choices label:has(:checked) { border-color: #80ff20; background: rgba(63, 143, 43, .5); }
+      #buddy-item-line { border-color: #000; background-color: #2f2f2f; color: #fff; }
+      #buddy-quick button:disabled { border-color: transparent; background: rgba(0, 0, 0, .1); box-shadow: none; color: #777; text-shadow: none; }
+      #buddy-quick .pad .teleport { font-size: 12px; }
+      #buddy-quick button.stop, #buddy-quick button.qa-combat { color: #ffb3b3; }
+      #buddy-quick button.shop { color: #ffe27a; }
+      #buddy-quick button.teleport:not(:disabled) { color: #e2b3ff; }
+      #buddy-quick button.qa-npc { color: #a8f4ff; }
+      #buddy-quick button .level, #buddy-quick button .count { color: #dcdcdc; }
+      #buddy-quick button .players { color: #a8f4ff; }
+      /* Events: a block of gold. !important as Buddy fills this one in on phones. */
+      #buddy-quick button.qa-grab { background: var(--gold) #f0c22e !important; color: #3a2600 !important; text-shadow: .1em .1em 0 #ffe88f !important;
+        box-shadow: inset 0 2px 0 rgba(255, 255, 255, .75), inset 2px 0 0 rgba(255, 255, 255, .4), inset 0 -3px 0 rgba(120, 70, 0, .5), inset -2px 0 0 rgba(120, 70, 0, .25) !important; }
+
+      @media (min-width: 981px) and (max-width: 1340px) { /* a narrow column: the number goes under the hearts */
+        #player-hp { height: 36px; padding: 19px 0 0; }
+      }
+      @media (max-width: 980px) {
+        .panel, .modal-box, .login-box, #buddy-quick { border-width: 8px; }
+        /* Buddy's phone layout: the open tab is a block of grass, and the buffs are square */
+        .buddy-phone { --buddy-font: var(--pixel); }
+        #buddy-activity .state { border: 2px solid #000; background: #2f2f2f; color: #fff; --green: #80ff20; --muted: #b8b8b8; --text: #fff; }
+        #buddy-activity b { font-weight: 400; }
+        #buddy-tabs button.active { background: var(--grass) 0 0 / 32px 12px repeat-x, var(--dirt) #79553a; }
+        #buddy-top .vitals-bar { padding-bottom: 8px; }
+        #buddy-buffs { position: absolute; top: 31px; left: 10px; gap: 6px; padding: 0; }
+        #buddy-buffs button { --green: #6fe01c; }
+        #buddy-buffs button, #buddy-buffs button::before { border-radius: 0; }
+        #buddy-quick .pad button { font-size: 11.5px; }
+      }`,
+    start: followVitals,
+  };
+
+  // ===== Tarnished: ash-grey letters on black smoke, under a tree of golden light =====
+
+  // The view: the great tree over hills and ruins, in a gold haze by day and under stars at night.
+  const goldenTree = (night) => {
+    const random = seeded(77);
+    const between = (from, to) => from + random() * (to - from);
+    const n = (value) => value.toFixed(1);
+
+    // Limbs fork until they're twigs, and every twig ends in leaves. Drawn thickest first.
+    const limbs = [];
+    const tips = [];
+    const grow = (x, y, angle, length, width, depth) => {
+      const bend = between(-0.16, 0.16);
+      const [mx, my] = [x + Math.cos(angle + bend) * length * 0.5, y + Math.sin(angle + bend) * length * 0.5];
+      const [ex, ey] = [x + Math.cos(angle) * length, y + Math.sin(angle) * length];
+      limbs.push(`<path d="M${n(x)} ${n(y)}Q${n(mx)} ${n(my)} ${n(ex)} ${n(ey)}" stroke-width="${n(width)}" opacity="${n(between(0.5, 1))}"/>`);
+      if (depth < 4) tips.push([ex, ey]);
+      if (!depth) return;
+      const forks = random() < 0.4 ? 3 : 2;
+      for (let i = 0; i < forks; i++) {
+        const spread = (i / (forks - 1) - 0.5) * between(0.85, 1.25);
+        // Outer limbs level off, for a wide crown
+        const next = angle + spread;
+        grow(ex, ey, next + (Math.cos(next) > 0 ? 1 : -1) * 0.05, length * between(0.7, 0.86), width * 0.58, depth - 1);
+      }
+    };
+    for (const [angle, length, width] of [[-2.6, 130, 12], [-2.25, 125, 15], [-1.9, 120, 17], [-1.6, 135, 18], [-1.3, 120, 17], [-0.95, 125, 15], [-0.55, 130, 12]]) {
+      grow(800 + Math.cos(angle) * 16, 430, angle, length, width, 5);
+    }
+    // The trunk: strands that lean together, then part into roots
+    const trunk = Array.from({ length: 34 }, (_, i) => {
+      const side = i / 33 - 0.5;
+      const twist = between(-0.35, 0.35);
+      return `<path d="M${n(800 + side * 330 + between(-14, 14))} 830C${n(800 + side * 90)} 740 ${n(800 + (side + twist) * 52)} 620 ${n(800 + (side - twist * 0.6) * 62)} 405" stroke-width="${n(between(1.5, 5.5))}" opacity="${between(0.35, 1).toFixed(2)}"/>`;
+    }).join('');
+    const leaves = (count, scatter, size) => Array.from({ length: count }, () => {
+      const [x, y] = tips[Math.floor(random() * tips.length)];
+      return `<circle cx="${n(x + between(-scatter, scatter))}" cy="${n(y + between(-scatter, scatter) * 0.7)}" r="${n(size * between(0.5, 1.3))}"/>`;
+    }).join('');
+
+    // Rolling ground with what's left of a wall, some arches and towers standing on it
+    const land = (base, swing, bend, shift) => {
+      const y = (x) => base + Math.sin(x / bend + shift) * swing + Math.sin(x / (bend * 0.37) + shift * 2) * swing * 0.3;
+      const line = Array.from({ length: 81 }, (_, i) => `${i * 20} ${n(y(i * 20))}`).join('L');
+      return { y, path: `M0 900L${line}L1600 900Z` };
+    };
+    const far = land(715, 26, 210, 1);
+    const middle = land(780, 24, 160, 3);
+    const near = land(850, 18, 190, 5);
+    const tower = (x, w, h) => {
+      const y = far.y(x) + 12;
+      return `M${x} ${n(y)}V${n(y - h)}l${w / 2} ${-w * 1.5}l${w / 2} ${w * 1.5}V${n(y)}z`;
+    };
+    const castle = [[250, 26, 70], [282, 20, 110], [306, 34, 150], [346, 18, 95], [368, 28, 60], [1270, 22, 60], [1296, 30, 120], [1332, 18, 85]].map((t) => tower(...t)).join('')
+      + `M240 ${n(far.y(300) + 14)}v-52h170v52zM1262 ${n(far.y(1300) + 14)}v-44h96v44z`;
+    const arches = [[90, 1], [152, 1], [214, 0.72], [1120, 0.8], [1182, 1], [1244, 1], [1306, 0.6]].map(([x, whole]) => {
+      const y = middle.y(x) + 14;
+      return `M${x} ${n(y)}v${-104 * whole}h${62 * (whole < 1 ? 0.55 : 1)}v${n(104 * whole)}h-9v-${n(52 * whole)}${whole < 1 ? 'h-16' : 'a22 30 0 0 0-44 0'}v${n(52 * whole)}z`;
+    }).join('');
+    const graves = Array.from({ length: 26 }, () => {
+      const [x, h, lean] = [between(0, 1600), between(14, 30), between(-9, 9)];
+      const y = near.y(x);
+      return `<path transform="rotate(${n(lean)} ${n(x)} ${n(y)})" d="M${n(x)} ${n(y + 8)}v${n(-h)}q7-9 14 0v${n(h)}z"/>`;
+    }).join('');
+    const motes = Array.from({ length: 90 }, () =>
+      `<circle cx="${n(between(200, 1400))}" cy="${n(between(150, 860))}" r="${n(between(0.8, 2.4))}" opacity="${between(0.3, 1).toFixed(2)}"/>`).join('');
+    const stars = night ? Array.from({ length: 150 }, () =>
+      `<circle cx="${n(between(0, 1600))}" cy="${n(between(0, 560))}" r="${n(between(0.4, 1.5))}" opacity="${between(0.25, 0.9).toFixed(2)}"/>`).join('') : '';
+
+    const c = night
+      ? { top: '#070b14', low: '#1d2733', halo: '#b9802a', limb: '#e9b650', far: '#1a222b', middle: '#10151b', near: '#07090c', haze: '#3a3a36' }
+      : { top: '#4d4636', low: '#c29a5b', halo: '#ffd77a', limb: '#fbdc8a', far: '#8a7749', middle: '#57492c', near: '#2a2316', haze: '#d8b06c' };
+    const haze = (y, strength) => `<rect y="${y}" width="1600" height="150" fill="url(#h)" opacity="${strength}"/>`;
+    return svg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+      <linearGradient id="s" x2="0" y2="1"><stop stop-color="${c.top}"/><stop offset=".8" stop-color="${c.low}"/></linearGradient>
+      <linearGradient id="h" x2="0" y2="1"><stop stop-color="${c.haze}" stop-opacity="0"/><stop offset=".6" stop-color="${c.haze}"/><stop offset="1" stop-color="${c.haze}" stop-opacity="0"/></linearGradient>
+      <radialGradient id="g"><stop stop-color="${c.halo}" stop-opacity=".85"/><stop offset=".45" stop-color="${c.halo}" stop-opacity=".32"/><stop offset="1" stop-color="${c.halo}" stop-opacity="0"/></radialGradient>
+      <filter id="b" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
+      <filter id="b2" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+      <rect width="1600" height="900" fill="url(#s)"/><g fill="#e8eefb">${stars}</g>
+      <ellipse cx="800" cy="330" rx="820" ry="520" fill="url(#g)"/>
+      <g transform="translate(800 735) scale(.74) translate(-800 -770)">
+        <path d="M770 405Q776 640 690 830H910Q824 640 830 405z" fill="${c.halo}" opacity=".55" filter="url(#b2)"/>
+        <g fill="#d9952c" filter="url(#b)" opacity=".8">${leaves(330, 44, 30)}</g>
+        <g fill="none" stroke="${c.limb}" stroke-linecap="round">${trunk}${limbs.join('')}</g>
+        <g fill="#f3bd4e" filter="url(#b2)" opacity=".75">${leaves(800, 40, 9)}</g>
+        <g fill="#ffeab0" opacity=".9">${leaves(1500, 42, 2.1)}</g></g>
+      ${haze(620, 0.55)}
+      <path d="${far.path}${castle}" fill="${c.far}"/>${haze(690, 0.5)}
+      <path d="${middle.path}${arches}" fill="${c.middle}"/>${haze(770, 0.28)}
+      <g fill="${c.near}"><path d="${near.path}"/>${graves}</g>
+      <g fill="#ffe08a">${motes}</g>
+    </svg>`);
+  };
+
+  // Behind a window's name: a soft band of khaki that runs out to the right, with flecks of gold in it
+  const titleBand = svg(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40" viewBox="0 0 400 40" preserveAspectRatio="none">
+    <linearGradient id="g"><stop stop-color="#8a815c" stop-opacity="0"/><stop offset=".1" stop-color="#8a815c" stop-opacity=".42"/><stop offset=".45" stop-color="#8a815c" stop-opacity=".24"/><stop offset="1" stop-color="#8a815c" stop-opacity="0"/></linearGradient>
+    <filter id="b" x="-5%" y="-30%" width="110%" height="160%"><feGaussianBlur stdDeviation="3 2"/></filter>
+    <rect x="-20" y="5" width="420" height="30" fill="url(#g)" filter="url(#b)"/></svg>`);
+  const goldFlecks = (() => {
+    const random = seeded(23);
+    return svg(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="34" fill="#d8b566">${Array.from({ length: 80 }, () => {
+      const x = random() ** 1.6 * 300;
+      return `<circle cx="${x.toFixed(1)}" cy="${(17 + (random() + random() - 1) * 14).toFixed(1)}" r="${(0.3 + random() ** 2 * 0.8).toFixed(2)}" opacity="${((1 - x / 330) * (0.25 + random() * 0.6)).toFixed(2)}"/>`;
+    }).join('')}</svg>`);
+  })();
+
+  // Small signs in front of section names, as if cut from old brass
+  const brass = (path) => svg(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16">
+    <linearGradient id="g" x2=".6" y2="1"><stop stop-color="#dccba0"/><stop offset="1" stop-color="#8d7d57"/></linearGradient>
+    <path d="${path}" fill="url(#g)" fill-rule="evenodd" stroke="#0c0c0a" stroke-width=".5"/></svg>`);
+  const SIGNS = {
+    plain: brass('M8 2L12 8L8 14L4 8Z'),
+    pick: brass('M5 1.500Q13.500 1 14.500 11Q13 7.200 10.800 5.900L3 14.400L1.600 13L9.700 5Q8.300 2.900 5 1.500Z'),
+    sword: brass('M14 1.500L13.500 4.500L6.600 11.200L8 12.600L7 13.600L5 11.900L2.800 14.200L1.700 13.100L4 10.900L2.400 9L3.400 8L4.800 9.400L11.300 2Z'),
+    gate: brass('M2 14V4H3.500V2H5V4H6.800V2H9.200V4H11V2H12.500V4H14V14H10.300V10.500Q10.300 8 8 8T5.700 10.500V14Z'),
+    figure: brass('M8 1.500A2 2 0 1 1 7.990 1.500ZM5.500 6H10.500L12.500 11L11.200 11.600L10.200 9.300V14.500H8.500V11H7.500V14.500H5.800V9.300L4.800 11.600L3.500 11Z'),
+    bowl: brass('M1.500 7.500H14.500Q14 12.500 10.500 13.300V14.500H5.500V13.300Q2 12.500 1.500 7.500ZM5 6Q4 4.500 5.200 2Q6.800 4 6.300 6ZM9 6Q8 4.500 9.200 2Q10.800 4 10.300 6Z'),
+    flask: brass('M6 1.500H10V3H9.300V6Q13 7.600 13 10.700Q13 14.500 8 14.500T3 10.700Q3 7.600 6.700 6V3H6Z'),
+    scroll: brass('M3 2H12Q14 2 14 4V5.500H11.500V12Q11.500 14 9.500 14H3.500Q1.500 14 1.500 12V11H4.500V4Q4.500 2.800 3 2ZM6 5V6H10V5ZM6 7.700V8.700H10V7.700Z'),
+    anvil: brass('M1 4H5V3H15V5.500Q11.500 6 10.500 9L12.500 11V13.500H4.500V11L6.500 9Q6 7.500 4.500 7.300Q1.500 7 1 4Z'),
+    star: brass('M8 1L9.600 6.400L15 8L9.600 9.600L8 15L6.400 9.600L1 8L6.400 6.400Z'),
+  };
+
+  const haloed = (glow, body) => svg(`<svg xmlns="http://www.w3.org/2000/svg" width="76" height="76" viewBox="0 0 38 38" fill="none">
+    <radialGradient id="g"><stop stop-color="${glow}" stop-opacity=".75"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>
+    <circle cx="19" cy="19" r="19" fill="url(#g)"/>${body}</svg>`);
+  const paleSun = haloed('#a8873f', `<g stroke="#cdb685" stroke-width="1" stroke-linecap="round">
+    ${Array.from({ length: 16 }, (_, i) => `<path transform="rotate(${i * 22.5} 19 19)" d="M19 ${i % 2 ? 7.5 : 3.5}V10"/>`).join('')}</g>
+    <circle cx="19" cy="19" r="6" fill="#e8dbb4"/><circle cx="19" cy="19" r="8.500" stroke="#a8945f"/>`);
+  const paleMoon = haloed('#5d7796', `<circle cx="19" cy="19" r="9.500" fill="#dfe8f3"/><g fill="#b4c3d6"><circle cx="16" cy="16" r="2.400"/><circle cx="22.500" cy="20" r="1.700"/>
+    <circle cx="17.500" cy="23" r="1.400"/><circle cx="22" cy="14" r="1"/></g><circle cx="19" cy="19" r="13" stroke="#a9c2e2" stroke-width=".7"/>`);
+
+  // Before your gold: a rune, as if drawn with light
+  const goldRune = svg('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="40" viewBox="0 0 16 20" fill="none" stroke="#b9a685" stroke-width="1.500" stroke-linecap="round"><path d="M8 2V18M3.500 6Q8 10.500 12.500 6M3.500 12.500Q8 8 12.500 12.500M5.500 18H10.500"/></svg>');
+
+  // EB Garamond (c) 2017 The EB Garamond Project Authors, github.com/octaviopardo/EBGaramond12, under the
+  // SIL Open Font License 1.1 (openfontlicense.org). Cut down to Latin, set a bit larger, and prepared like the ones above.
+  const ASH_FONT = 'data:font/woff2;base64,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';
+
+  const tarnished = {
+    id: 'tarnished',
+    name: 'Tarnished',
+    letters: [[ASH_FONT, '100 900']],
+    themedConsole: true,
+    fonts: `@font-face { font-family: AskiiAsh; src: url("${ASH_FONT}") format("woff2"); font-weight: 100 900; }`,
+    css: `
+      --bg: #0c0c0a; --panel: #121210; --border: #3a382f; --border-bright: #8a8268;
+      --text: #d0cdc4; --muted: #918d80; --green: #bcc09a; --amber: #cdb685; --cyan: #a6bac4; --red: #cb7460;
+      --ash: AskiiAsh, "EB Garamond", Garamond, Georgia, serif;
+      --ash-text: AskiiText, Garamond, Georgia, serif;
+      --grid: "JetBrains Mono", "Courier New", monospace;
+      --smoke: radial-gradient(ellipse 75% 75% at 50% 50%, rgba(13, 15, 13, .88) 55%, rgba(13, 15, 13, .68) 100%);
+      /* What you've chosen: a dull band of light with a thin line under it */
+      --band: linear-gradient(90deg, transparent, rgba(168, 158, 116, .55) 20% 80%, transparent) bottom / 100% 1px no-repeat,
+        linear-gradient(rgba(118, 110, 80, .3), rgba(118, 110, 80, .46));
+      --band-dim: linear-gradient(rgba(118, 110, 80, .14), rgba(118, 110, 80, .26));
+      /* Lines that fade at both ends */
+      --line: linear-gradient(90deg, transparent, rgba(150, 142, 110, .5) 12% 80%, transparent) bottom / 100% 1px no-repeat;
+      --upright: linear-gradient(transparent, rgba(160, 150, 116, .75) 12% 45%, transparent) no-repeat;
+      --slot: inset 0 0 9px rgba(146, 142, 122, .24);
+      --slot-lit: inset 0 0 11px rgba(196, 186, 136, .42);
+      --line-dim: linear-gradient(90deg, transparent, rgba(150, 142, 110, .26) 12% 80%, transparent) bottom / 100% 1px no-repeat;
+      color-scheme: dark;
+      scrollbar-color: #57523f transparent;
+
+      /* The view gets a layer of its own, so the browser only draws it once. */
+      body { --bg: #0c0c0a; --panel: #121210; --panel-2: #1a1a16; --border: #3a382f; --border-bright: #8a8268;
+        --view: ${goldenTree(false)};
+        background: none !important; color: var(--text); font-family: var(--ash-text); }
+      body.world-night:not(.opt-no-tint) { --view: ${goldenTree(true)}; }
+      body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; will-change: transform;
+        background: var(--view) center / cover; filter: brightness(.4) saturate(.6); }
+      body.world-night:not(.opt-no-tint)::after { filter: brightness(.5) saturate(.7); }
+
+      /* Black smoke, without an edge */
+      .panel, .login-box, #buddy-quick { border: 13px solid transparent; border-radius: 0; outline: 0; background: var(--smoke) border-box; box-shadow: none; }
+      .modal-box { border: 13px solid transparent; border-radius: 0; background: rgba(13, 13, 11, .97) border-box; box-shadow: 0 0 40px 12px rgba(0, 0, 0, .8); }
+      .modal-backdrop { background-color: rgba(4, 4, 3, .6); }
+      .overlay { background-color: transparent; }
+
+      .panel-header { border: 0; padding-bottom: 10px; background: ${goldFlecks} 0 4px no-repeat, ${titleBand} 0 1px / 100% 40px no-repeat; }
+      .box-title, .sub-title, .login-hint, .stall-section-title, .buffs-sec-title, .garden-title, .well-title,
+      .quest-header, .craft-cat-hdr, .bank-pane-head-row, .notepad-hdr, .guide-tooltip-title, .atlas-hc-title { font-family: var(--ash); color: #b9a78a; letter-spacing: .03em; text-shadow: 0 1px 3px #000; }
+      .box-title, .box-title span { color: #c9b89a; font-size: 18px; font-weight: 400; line-height: 1.2; letter-spacing: .04em; }
+      .sub-title { font-size: 15px; }
+      .sub-title > span:first-of-type { white-space: nowrap; }
+      .rule-fill, .rule-fill::before { border: 0; background: none; color: transparent; }
+      /* Sections: a sign, a name, and a line down the side of what's in it */
+      .sub-title:has(+ :is(.skills-list, .activity-box, .players-list, .chat-log))::before { content: ""; width: 16px; height: 16px; margin-right: -4px; background: ${SIGNS.plain} center / contain no-repeat; }
+      .sub-title:has(+ .skills-list)::before { background-image: ${SIGNS.star}; }
+      .sub-title:has(+ .activity-box)::before { background-image: ${SIGNS.pick}; }
+      .sub-title:has(+ .players-list)::before { background-image: ${SIGNS.figure}; }
+      .sub-title:has(+ .chat-log)::before { background-image: ${SIGNS.scroll}; }
+
+      /* Buttons: a shade lighter than the smoke, over a faint line */
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
+      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+        border: 1px solid rgba(150, 142, 110, .13); border-bottom-color: rgba(150, 142, 110, .42); border-radius: 2px; background: rgba(34, 35, 30, .6); box-shadow: var(--slot);
+        color: #d0cdc4; font-family: var(--ash); font-weight: 400; letter-spacing: .01em; text-shadow: 0 1px 2px #000; }
+      .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 15px; }
+      .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 2px 10px; }
+      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
+      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
+        background: var(--band-dim), rgba(34, 35, 30, .6); color: #e6e2d6; }
+      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active, #buddy-tabs button.active {
+        border-color: transparent; background: var(--band), rgba(28, 27, 22, .8); box-shadow: var(--slot-lit); color: #ebe5d3; text-decoration: none; }
+      button:active { filter: brightness(.8); }
+      button:disabled { border-color: rgba(150, 142, 110, .1); background: none; box-shadow: none; color: #69665b; }
+      button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #a89e74; outline-offset: 0; }
+
+      /* Health: a long thin bar */
+      .vitals-bar { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; padding: 7px 12px 4px; border: 0; background: none; }
+      #player-hp { --room: calc(100% - var(--letters, 8) * 1ch - 18px); flex: 0 0 100%; box-sizing: border-box; height: 24px; color: #d0cdc4; text-align: right; white-space: nowrap;
+        font: 400 15.5px/24px var(--ash); text-shadow: 0 1px 2px #000;
+        background: linear-gradient(rgba(255, 200, 180, .24), transparent 50%, rgba(0, 0, 0, .35)) 1px 9px / calc((var(--room) - 2px) * var(--share, 1)) 7px no-repeat,
+          linear-gradient(90deg, #641c17, #8c2a22) 1px 9px / calc((var(--room) - 2px) * var(--share, 1)) 7px no-repeat,
+          linear-gradient(#11100e, #11100e) 1px 9px / calc(var(--room) - 2px) 7px no-repeat,
+          linear-gradient(90deg, #5e5846, #9c9070) 0 8px / var(--room) 9px no-repeat; }
+      #player-hp.hp-low { color: #e08a76; }
+      .vitals-sep { visibility: hidden; width: 0; font-size: 0; margin: 0 -8px 0 0; }
+      #player-gold { padding-left: 21px; color: #c9b89a; font: 400 17px/24px var(--ash); background: ${goldRune} left center / 16px 20px no-repeat; }
+      .cold-pill { order: 2; margin: 0; }
+      #time-pill { order: 1; margin: 0 0 0 auto; padding: 0 0 0 40px; border: 0; color: #c9b89a; white-space: nowrap;
+        font: 400 15.5px/36px var(--ash); background: ${paleSun} left center / 36px no-repeat; }
+      body.world-night #time-pill { color: #bcc6d0; background-image: ${paleMoon}; }
+
+      /* Lists and logs lie straight on the smoke, a line under each row */
+      .terminal-log, .chat-log, .skills-list, .inv-list, .players-list, .activity-box, .cmd-bar, .modal-body,
+      .modal-search-row, .login-row { border: 0; border-radius: 0; background-color: rgba(0, 0, 0, .18); background-image: none; }
+      .cmd-bar, .modal-search-row, .login-row { border-top: 1px solid rgba(150, 142, 110, .3); }
+      .inv-list { padding: 4px 7px; }
+      .skills-list, .activity-box, .players-list { padding: 2px 4px 2px 16px; background: var(--upright) 7px 0 / 1px 100%; }
+      .terminal-log, .chat-log { color: #cbc8bf; }
+      #buddy-toasts button, .room-meta, .inv-row, .player-row, .ascii-table, input, textarea, select { font-family: var(--ash-text); }
+      .ascii-view, .login-banner, .skill-bar, .activity-bar { font-family: var(--grid); }
+      input, select, textarea { color: #dedacf; caret-color: #c9b89a; accent-color: #8a8268; }
+      input::placeholder { color: #767267; }
+      select, select option { background-color: #121210; }
+      .prompt-glyph { color: #b9a78a; }
+
+      .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--ash); font-size: 15px; }
+      .skill-lvl { color: #c9b89a; }
+      .skill-bar, .activity-bar { color: #968a64; }
+      .skill-row, .player-row, .online-row { border-color: transparent; }
+      .inv-row, .equip-row { border-color: transparent; background: var(--line-dim); }
+      .inv-dots { border-color: transparent; }
+      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .buddy-marked { background: var(--band); }
+      .equip-item:not(.muted) { color: #cdb685; }
+      .buff-pill, .status-pill, .spark-pill { border-color: rgba(150, 142, 110, .3); border-radius: 0; background-color: rgba(0, 0, 0, .3); }
+
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+        border: 1px solid rgba(150, 142, 110, .2); border-radius: 0; background-color: rgba(24, 24, 20, .7); }
+      .guide-tooltip { background-color: #121210; }
+      .ascii-table th { color: #b9a78a; border-color: rgba(150, 142, 110, .4); font-family: var(--ash); }
+      .ascii-table td { border-color: rgba(150, 142, 110, .15); }
+
+      /* The game's notepad */
+      .notepad-panel { border: 1px solid rgba(150, 142, 110, .35); background: rgba(13, 13, 11, .96); box-shadow: 0 0 30px 8px rgba(0, 0, 0, .75); }
+      .notepad-text, .notepad-text:focus { background: rgba(0, 0, 0, .2); color: #d0cdc4; }
+
+      /* World map: ink on old parchment */
+      .wmap-bg-canvas { filter: sepia(.6) saturate(.7) brightness(.9); }
+      body.world-night:not(.opt-no-tint) .wmap-bg-canvas { filter: sepia(.45) saturate(.6) brightness(.72); }
+      .wmap-route-line { stroke: #e0cf9c; }
+
+      /* Buddy's menu, dialogs and bar, whose colours are fixed */
+      .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm { border: 1px solid rgba(150, 142, 110, .28); border-radius: 0; background: rgba(14, 14, 12, .97); color: var(--text);
+        box-shadow: 0 0 26px 6px rgba(0, 0, 0, .75); }
+      .actx-title, .ctx-hdr { color: #b9a78a; font-family: var(--ash); font-size: 16px; font-weight: 400; border-color: rgba(150, 142, 110, .4); }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-item:not(:disabled):hover { background: var(--band); color: #ebe5d3; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #69665b; }
+      .buddy-confirm label { color: var(--muted); }
+      .buddy-confirm .yes { color: #e0917e; }
+      .buddy-amount input { border-color: rgba(150, 142, 110, .4); background: #0c0c0a; color: #dedacf; }
+      #buddy-toasts button { border-color: rgba(150, 142, 110, .3); background: rgba(14, 14, 12, .96); }
+      #buddy-toasts button.action { border-color: #a89e74; }
+
+      .buddy-pill { --pill: #8a8268; border-radius: 0; background-color: rgba(0, 0, 0, .3); font-family: var(--ash); }
+      .buddy-pill[aria-pressed="true"] { background-color: #8a8268; }
+      #buddy-options .choices label:has(:checked) { border-color: #a89e74; background: rgba(118, 110, 80, .4); }
+      #buddy-item-line { border-color: rgba(150, 142, 110, .3); background-color: #121210; }
+      #buddy-quick button:disabled { border-color: transparent; background: none; box-shadow: none; color: #69665b; }
+      #buddy-quick button.stop, #buddy-quick button.qa-combat { color: #d99a8a; }
+      #buddy-quick button.shop { color: #cdb685; }
+      #buddy-quick button.teleport { color: #b79bd6; }
+      #buddy-quick .pad .teleport { font-size: 13px; }
+      #buddy-quick button.qa-npc { color: #a9bfca; }
+      #buddy-quick button .level, #buddy-quick button .count { color: #9a9688; }
+      #buddy-quick button .players { color: #a9bfca; }
+      /* Events: the same band, a bit brighter. !important as Buddy fills this one in on phones. */
+      #buddy-quick button.qa-grab { border-color: rgba(200, 180, 120, .5) !important; color: #f0dca6 !important; text-shadow: 0 0 10px rgba(230, 200, 120, .45), 0 1px 2px #000 !important;
+        background: var(--band), linear-gradient(rgba(150, 126, 66, .3), rgba(150, 126, 66, .3)), #1a1914 !important; }
+
+      @media (min-width: 981px) and (max-width: 1340px) { /* narrow columns */
+        .box-title, .box-title span { font-size: 15px; letter-spacing: .02em; }
+      }
+      @media (max-width: 980px) {
+        .panel, .modal-box, .login-box, #buddy-quick { border-width: 8px; }
+        /* Buddy's phone layout: the buffs on the sun's line */
+        .buddy-phone { --buddy-font: var(--ash); }
+        #buddy-play h2, #buddy-activity b { font-size: 17px; font-weight: 400; }
+        #buddy-play h2 { gap: 5px; margin-bottom: 3px; color: #b9a78a; }
+        #buddy-play h2::before { content: ""; flex: none; width: 15px; height: 15px; margin-left: -2px; background: ${SIGNS.plain} center / contain no-repeat; }
+        #buddy-play h2::after { background: none; }
+        #buddy-play .buttons { padding-left: 13px; background: var(--upright) 5px 0 / 1px 100%; }
+        #buddy-play [data-name="Event"] h2::before { background-image: ${SIGNS.star}; }
+        #buddy-play [data-name="Gather"] h2::before { background-image: ${SIGNS.pick}; }
+        #buddy-play [data-name="Fight"] h2::before { background-image: ${SIGNS.sword}; }
+        #buddy-play :is([data-name="Places"], [data-name="Exits"]) h2::before { background-image: ${SIGNS.gate}; }
+        #buddy-play [data-name="People"] h2::before { background-image: ${SIGNS.figure}; }
+        #buddy-play :is([data-name="Food"], [data-name="Cook"]) h2::before { background-image: ${SIGNS.bowl}; }
+        #buddy-play :is([data-name="Buffs"], [data-name="Elixirs"]) h2::before { background-image: ${SIGNS.flask}; }
+        #buddy-play [data-name="Scrolls"] h2::before { background-image: ${SIGNS.scroll}; }
+        #buddy-play :is([data-name="Smelt"], [data-name="Smith"]) h2::before { background-image: ${SIGNS.anvil}; }
+        #buddy-activity .state { border: 0; background: var(--line), rgba(12, 12, 10, .85); }
+        #buddy-top .vitals-bar { padding-bottom: 6px; }
+        #buddy-buffs { position: absolute; top: 37px; left: 12px; gap: 6px; padding: 0; }
+        #buddy-buffs button, #buddy-buffs button::before { border-radius: 3px; }
+        #buddy-buffs button::before { inset: 2px; background: radial-gradient(#171814, #2b2b24); }
+        #buddy-tabs button { font-size: 16px; }
+        #buddy-quick .pad button { font-size: 12.5px; letter-spacing: 0; }
+      }`,
+    start: followVitals,
+  };
+
+  // ===== Valley: cream paper in wooden frames, on a small farm =====
+
+  // A picture drawn dot by dot, for what's too big to write out in rows of letters.
+  const canvasOf = (width, height) => {
+    const dots = Array.from({ length: height }, () => Array(width).fill(null));
+    const put = (x, y, color) => { if (dots[y]?.[x] !== undefined) dots[y][x] = color; };
+    const box = (x, y, w, h, color) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) put(i, j, color); };
+    const disc = (cx, cy, r, color, squash = 1) => {
+      for (let j = Math.floor(-r * squash); j <= r * squash; j++) for (let i = -Math.ceil(r); i <= r; i++) if (i * i + (j / squash) ** 2 <= r * r) put(Math.round(cx + i), Math.round(cy + j), color);
+    };
+    // One path for each colour, made of the runs in every row
+    const draw = () => {
+      const paths = new Map();
+      dots.forEach((row, y) => {
+        for (let x = 0; x < width;) {
+          let end = x + 1;
+          while (end < width && row[end] === row[x]) end++;
+          if (row[x]) paths.set(row[x], `${paths.get(row[x]) ?? ''}M${x} ${y}h${end - x}v1h-${end - x}z`);
+          x = end;
+        }
+      });
+      return [...paths].map(([color, path]) => `<path fill="${color}" d="${path}"/>`).join('');
+    };
+    return { put, box, disc, draw, at: (x, y) => dots[y]?.[x] };
+  };
+
+  // The view: mountains, a wood, and a cottage with a field in front. At night there's a light on.
+  const farm = (night) => {
+    const [W, H] = [320, 180];
+    const random = seeded(52);
+    const { put, box, disc, draw, at } = canvasOf(W, H);
+    const pick = (list) => list[Math.floor(random() * list.length)];
+    // At night everything but the lights is seen through dark blue.
+    const dusk = (hex) => {
+      if (!night) return hex;
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      return `#${[r * 0.26 + 8, g * 0.32 + 12, b * 0.42 + 38].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    };
+    const C = Object.fromEntries(Object.entries({
+      cloud: '#ffffff', shade: '#dcedf8', far: '#8fb7d6', snow: '#eef6fb', near: '#6c9fae', hill: '#7fbf6a', hill2: '#5fa552', pine: '#2f7a4c', pine2: '#246340',
+      grass: '#7ccb4a', tuft: '#5fae38', light: '#98dc62', path: '#e2b974', path2: '#cc9d58', soil: '#8a552c', soil2: '#6f4120', leaf: '#3fa037', leaf2: '#2d7f2d', bright: '#66c24a',
+      trunk: '#7a4a22', trunk2: '#5c3416', wall: '#c98a4e', wall2: '#a96c38', beam: '#6e3f1c', roof: '#c8503c', roof2: '#a63c30', ridge: '#e0705a', stone: '#9a9a9a', stone2: '#7c7c7c', door: '#7c3f1a',
+      fence: '#b67a42', fence2: '#8a5528', red: '#e23b2e', yellow: '#ffd23e', pink: '#ff8fc0', white: '#fff8ea', straw: '#e8c25a', shirt: '#4a78c8',
+    }).map(([name, hex]) => [name, dusk(hex)]));
+
+    const sky = night ? ['#0c1238', '#101742', '#151d4d', '#1b2558', '#222e64', '#2a3870'] : ['#4fa9ea', '#63b6ee', '#7ac3f1', '#93d0f4', '#addcf6', '#c8e8f8'];
+    sky.forEach((color, i) => box(0, i * 18, W, 100, color));
+    if (night) for (let i = 0; i < 90; i++) put(Math.floor(random() * W), Math.floor(random() * 85), pick(['#fff6cf', '#c8d4ff', '#8f9fe0']));
+    if (night) { disc(262, 26, 10, '#fdf3c4'); disc(259, 23, 2, '#e6d9a0'); disc(266, 29, 1.5, '#e6d9a0'); } else { disc(262, 24, 11, '#fff0a0'); disc(262, 24, 9, '#ffe25a'); }
+    for (const [x, y, s] of [[40, 26, 1], [118, 16, 0.8], [178, 38, 1.1], [300, 48, 0.9], [226, 12, 0.6]]) {
+      for (const [color, drop] of [[C.shade, 2], [C.cloud, 0]]) for (const [dx, dy, r] of [[-14, 3, 5], [-6, -1, 8], [4, -3, 9], [13, 2, 6]]) if (y + dy + drop < 90) disc(x + dx * s, y + dy * s + drop, r * s, color, 0.8);
+      box(Math.round(x - 18 * s), Math.round(y + 7 * s), Math.round(37 * s), 9, null);
+      for (let j = Math.round(y + 7 * s); j < y + 7 * s + 9; j++) for (let i = 0; i < W; i++) if (at(i, j) === null) put(i, j, sky[Math.min(5, Math.floor(j / 18))]);
+    }
+
+    const ridge = (base, tall, bend, shift) => (x) => base - Math.abs(Math.sin(x / bend + shift)) * tall - Math.abs(Math.sin(x / (bend * 0.4) + shift * 3)) * tall * 0.3;
+    const m1 = ridge(98, 40, 34, 0.4);
+    const m2 = ridge(102, 22, 27, 2);
+    const h1 = (x) => 100 + Math.sin(x / 38) * 5;
+    const h2 = (x) => 108 + Math.sin(x / 29 + 2) * 4;
+    for (let x = 0; x < W; x++) {
+      const t1 = Math.round(m1(x));
+      box(x, t1, 1, H, C.far);
+      if (t1 < 70) box(x, t1, 1, Math.round((70 - t1) * 0.45) + (x % 3), C.snow);
+      box(x, Math.round(m2(x)), 1, H, C.near);
+      box(x, Math.round(h1(x)), 1, H, C.hill);
+    }
+    const pine = (x, y, h) => {
+      for (let j = 0; j < h; j++) {
+        const half = Math.floor(((j % Math.ceil(h / 2.6)) / 2.6 + j / h * 2.6) * 0.9);
+        box(x - half, y - h + j, half * 2 + 1, 1, C.pine);
+        box(x + Math.ceil(half / 3), y - h + j, half - Math.ceil(half / 3) + 1, 1, C.pine2);
+      }
+      box(x, y, 1, 2, C.trunk2);
+    };
+    for (let x = 2; x < W; x += 5 + Math.floor(random() * 5)) pine(x, Math.round(h1(x)) + 3, 10 + Math.floor(random() * 7));
+    for (let x = 0; x < W; x++) box(x, Math.round(h2(x)), 1, H, x % 2 ? C.hill2 : C.hill2);
+    for (let x = 0; x < W; x += 7 + Math.floor(random() * 7)) pine(x, Math.round(h2(x)) + 3, 12 + Math.floor(random() * 8));
+    box(0, 116, W, H, C.grass);
+    for (let i = 0; i < 520; i++) {
+      const [x, y] = [Math.floor(random() * W), 117 + Math.floor(random() * 63)];
+      const color = random() < 0.65 ? C.tuft : C.light;
+      put(x, y, color); put(x + 2, y, color); put(x + 1, y + 1, color);
+    }
+
+    // The path from the cottage
+    for (let y = 134; y < H; y++) {
+      const x = Math.round(96 + (y - 134) * 0.9 + Math.sin(y / 9) * 4);
+      box(x, y, 13 + Math.floor((y - 134) / 5), 1, C.path);
+      put(x + Math.floor(random() * 16), y, C.path2); put(x + Math.floor(random() * 16), y, C.path2);
+    }
+    // The cottage
+    box(66, 104, 62, 32, C.wall);
+    for (let y = 107; y < 136; y += 4) box(66, y, 62, 1, C.wall2);
+    for (const x of [66, 126]) box(x, 104, 2, 32, C.beam);
+    box(64, 134, 66, 3, C.stone); for (let x = 66; x < 130; x += 6) box(x, 134, 1, 3, C.stone2);
+    box(112, 78, 8, 16, C.stone); box(112, 78, 8, 2, C.stone2); box(118, 80, 2, 14, C.stone2);
+    for (let j = 0; j < 22; j++) {
+      const inset = Math.max(0, 14 - Math.round(j * 0.75));
+      box(60 + inset, 84 + j, 74 - inset * 2, 1, j < 2 ? C.ridge : j % 4 === 3 ? C.roof2 : C.roof);
+    }
+    box(60, 105, 74, 2, C.roof2);
+    box(92, 114, 12, 20, C.beam); box(93, 115, 10, 19, C.door); put(101, 125, C.yellow);
+    const glass = night ? ['#ffe08a', '#ffc24a'] : ['#bfe6f7', '#93cbe8'];
+    for (const x of [74, 110]) { box(x - 1, 112, 13, 12, C.beam); box(x, 113, 11, 10, glass[0]); box(x, 118, 11, 5, glass[1]); box(x + 5, 113, 1, 10, C.beam); box(x, 117, 11, 1, C.beam); box(x - 1, 124, 13, 2, C.leaf); put(x + 1, 123, C.red); put(x + 5, 123, C.pink); put(x + 9, 123, C.yellow); }
+    for (const [x, y, r] of [[118, 73, 2], [121, 67, 3], [125, 59, 4]]) disc(x, y, r, C.shade);
+    // The field: rows of soil, and what grows on them
+    const crops = [
+      (x, y) => { box(x, y - 4, 1, 4, C.leaf2); put(x - 1, y - 3, C.leaf); put(x + 1, y - 4, C.leaf); disc(x, y - 6, 2, C.yellow); put(x, y - 6, C.soil2); },
+      (x, y) => { disc(x, y - 2, 2, C.leaf); put(x - 1, y - 1, C.red); put(x + 1, y - 3, C.red); put(x + 1, y - 1, C.red); },
+      (x, y) => { put(x, y - 1, C.white); put(x - 1, y - 2, C.leaf); put(x + 1, y - 2, C.leaf); put(x, y - 3, C.bright); put(x - 1, y - 4, C.leaf); put(x + 1, y - 4, C.bright); },
+      (x, y) => { disc(x, y - 2, 2.300, C.bright); disc(x, y - 2, 1, C.light); },
+    ];
+    for (let row = 0; row < 5; row++) {
+      const y = 131 + row * 10;
+      box(196, y, 92, 6, C.soil); box(196, y + 5, 92, 1, C.soil2);
+      for (let i = 0; i < 14; i++) put(196 + Math.floor(random() * 92), y + 1 + Math.floor(random() * 4), C.soil2);
+      for (let x = 201; x < 287; x += 7) crops[row % 4](x, y + 3);
+    }
+    // A scarecrow to look after it
+    box(241, 112, 2, 20, C.trunk); box(234, 118, 16, 2, C.trunk); box(237, 117, 10, 9, C.shirt); disc(241.5, 112, 3.500, C.straw); box(236, 108, 12, 1, C.trunk2); box(239, 105, 6, 3, C.trunk2);
+    // Fences
+    for (const y of [127]) for (let x = 0; x < 60; x += 10) { box(x, y - 6, 3, 10, C.fence); box(x + 2, y - 6, 1, 10, C.fence2); box(x + 3, y - 4, 7, 2, C.fence); box(x + 3, y, 7, 2, C.fence2); }
+    for (let x = 138; x < 190; x += 10) { box(x, 121, 3, 10, C.fence); box(x + 2, 121, 1, 10, C.fence2); box(x + 3, 123, 7, 2, C.fence); box(x + 3, 127, 7, 2, C.fence2); }
+    // Round trees
+    for (const [x, y, s] of [[24, 158, 1.2], [160, 150, 0.9], [306, 148, 1.2]]) {
+      box(Math.round(x - 3 * s), Math.round(y - 14 * s), Math.round(6 * s), Math.round(16 * s), C.trunk); box(Math.round(x + s), Math.round(y - 14 * s), Math.round(2 * s), Math.round(16 * s), C.trunk2);
+      const crown = [[-11, -20, 9], [10, -21, 10], [0, -31, 12], [-1, -18, 10]];
+      for (const [dx, dy, r] of crown) disc(x + dx * s, y + dy * s + 2, r * s, C.leaf2);
+      for (const [dx, dy, r] of crown) disc(x + dx * s - 1, y + dy * s, (r - 1.500) * s, C.leaf);
+      for (const [dx, dy, r] of crown) disc(x + dx * s - 3 * s, y + dy * s - 3 * s, r * s * 0.42, C.bright);
+    }
+    for (let i = 0; i < 46; i++) {
+      const [x, y] = [Math.floor(random() * W), 140 + Math.floor(random() * 38)];
+      if (![C.grass, C.tuft, C.light].includes(at(x, y))) continue;
+      const color = pick([C.pink, C.white, C.yellow, C.red]);
+      put(x, y - 1, color); put(x - 1, y, color); put(x + 1, y, color); put(x, y + 1, color); put(x, y, C.straw);
+    }
+    if (night) for (let i = 0; i < 38; i++) put(Math.floor(random() * W), 100 + Math.floor(random() * 76), pick(['#f6ff9a', '#d8f070']));
+    return svg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax slice" shape-rendering="crispEdges">${draw()}</svg>`);
+  };
+
+  // A frame of rings, from the outside in, around a filling. Knobs sit on the corners of big ones.
+  const ringFrame = (rings, fill, knobs) => {
+    const size = rings.length * 2 + 6;
+    const { put, draw } = canvasOf(size, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const [dx, dy] = [Math.min(x, size - 1 - x), Math.min(y, size - 1 - y)];
+        const ring = rings[Math.min(dx, dy)];
+        // [top left, bottom right] when it's lit from one side
+        put(x, y, dx + dy === 0 ? null : Array.isArray(ring) ? ring[x + y < size ? 0 : 1] : ring ?? fill);
+        if (knobs && dx + dy > 0 && dx < 5 && dy < 5) {
+          const inner = Math.min(dx, dy, 4 - dx, 4 - dy);
+          put(x, y, inner === 0 ? '#5b2607' : inner === 1 ? '#d9731a' : '#ffb84d');
+        }
+      }
+    }
+    return pixels(size, size, 2, draw());
+  };
+  const PAPER = '#fdc886';
+  const woodFrame = ringFrame(['#5b2607', '#b4540c', '#f0922a', '#b4540c', '#7c3208', '#dfa05c'], PAPER, true);
+  const woodPlate = (fill, light, dark, line = '#7c3208') => ringFrame([line, [light, dark]], fill);
+
+  const farmSun = sprite(['....o..o....', '.o.oyyyyo.o.', '..oyyyyyyo..', '.oyywwyyyyo.', 'oyywwyyyyyyo', '.yywyyyyyyy.', '.yyyyyyyyyy.', 'oyyyyyyyyayo', '.oyyyyyyaao.', '..oyyyaaao..', '.o.oaaaao.o.', '....o..o....'],
+    { o: '#e07a1c', y: '#ffd23e', w: '#fff6c8', a: '#ffb02e' });
+  const farmMoon = sprite(['....oooo....', '..oowwwo....', '.owwwwo.....', '.owwwo......', 'owwwo.......', 'owwwo.......', 'owwwwo......', 'owwwwwo...oo', '.owwwwwooowo', '.oowwwwwwwo.', '..oowwwwoo..', '....oooo....'],
+    { o: '#4a5296', w: '#ffd35c' });
+  const coin = sprite(['..oooo..', '.oyyyyo.', 'oywyyayo', 'oywyyayo', 'oyyyyayo', 'oyyyaayo', '.oyyyyo.', '..oooo..'], { o: '#8a4a08', y: '#ffd23e', w: '#fff6c8', a: '#e39a1c' });
+
+  // Drawn for this theme, dot by dot: thin round letters, prepared like the fonts above.
+  const FARM_FONT = 'data:font/woff2;base64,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';
+
+  const valley = {
+    id: 'valley',
+    name: 'Valley',
+    letters: [[FARM_FONT, '100 900']],
+    themedConsole: true,
+    fonts: `@font-face { font-family: AskiiFarm; src: url("${FARM_FONT}") format("woff2"); font-weight: 100 900; }`,
+    css: `
+      --bg: #fdc886; --panel: #fdc886; --border: #d9a05c; --border-bright: #b5713a;
+      --text: #4a2210; --muted: #7a4418; --green: #20610f; --amber: #8f3f00; --cyan: #0d566e; --red: #a01c12;
+      --farm: AskiiFarm, "Trebuchet MS", sans-serif;
+      --farm-text: AskiiText, "Trebuchet MS", sans-serif;
+      --grid: "JetBrains Mono", "Courier New", monospace;
+      --wood: ${woodFrame};
+      --plate: ${woodPlate('#ffd596', '#ffedc4', '#e0a05a')};
+      --plate-hot: ${woodPlate('#ffe6b8', '#fff6dc', '#ecb470')};
+      --plate-on: ${woodPlate('#fff2cc', '#ffffff', '#f0c988', '#d8341a')};
+      --plate-off: ${woodPlate('#f9c484', '#f9c484', '#f9c484', '#dfa05c')};
+      --plate-gold: ${woodPlate('#ffd23e', '#fff2a8', '#e59a1c')};
+      --beam: linear-gradient(#7c3208 0 1px, #f0922a 0 3px, #b4540c 0 5px, #7c3208 0 6px);
+      color-scheme: light;
+      scrollbar-color: #c06a28 #f3c98d;
+
+      /* The view gets a layer of its own, so the browser only draws it once. */
+      body { --bg: #fdc886; --panel: #fdc886; --panel-2: #f7bd76; --border: #d9a05c; --border-bright: #b5713a;
+        --view: ${farm(false)};
+        background: none !important; color: var(--text); font-family: var(--farm-text); -webkit-text-stroke: .22px; }
+      body.world-night:not(.opt-no-tint) { --view: ${farm(true)}; }
+      body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; will-change: transform; background: var(--view) center bottom / cover; }
+
+      /* Paper in a wooden frame */
+      .panel, .modal-box, .login-box, #buddy-quick, .notepad-panel { border: 13px solid transparent; border-image: var(--wood) 12 fill / 12px stretch; border-radius: 0; outline: 0; background: none; box-shadow: none; }
+      .modal-backdrop { background-color: rgba(30, 14, 6, .55); }
+      .overlay { background-color: transparent; }
+
+      .panel-header { border: 0; padding-bottom: 14px; background: var(--beam) bottom / 100% 6px no-repeat; }
+      .box-title, .sub-title, .login-hint, .stall-section-title, .buffs-sec-title,
+      .quest-header, .craft-cat-hdr, .bank-pane-head-row, .notepad-hdr, .guide-tooltip-title { font-family: var(--farm); color: #7a3312; letter-spacing: 0; text-shadow: none; }
+      .box-title, .box-title span { color: #5a230d; font-size: 20px; font-weight: 400; line-height: 1.15; }
+      .sub-title { font-size: 15px; }
+      .rule-fill { height: 2px; border: 0; background: #e2ab68; }
+      .rule-fill, .rule-fill::before { color: transparent; }
+
+      /* Buttons: small wooden plates, a red line around the chosen one */
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+        border: 1px solid transparent; border-image: var(--plate) 4 fill / 4px stretch; border-radius: 0; background: none;
+        color: #4a2210; font-family: var(--farm); font-weight: 400; letter-spacing: 0; text-shadow: none; }
+      .mini-btn, .inv-act-btn { border-image-width: 3px; }
+      .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 14.5px; }
+      .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 4px 9px; }
+      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover, .qa-chip:hover,
+      .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover { border-image-source: var(--plate-hot); background: none; color: #4a2210; }
+      .tab-btn.active, .tag-pill.active, #buddy-tabs button.active { border-image-source: var(--plate-on); background: none; color: #4a2210; text-decoration: none; }
+      /* The X that closes a window */
+      .tab-btn[id$="close-btn"], #buddy-terminal .tab-btn, #buddy-answer .tab-btn { color: #c9281a; }
+      button:active { filter: brightness(.9); }
+      button:disabled { border-image-source: var(--plate-off); color: #a06a36; }
+      button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #d8341a; outline-offset: 0; }
+
+      /* Health: an upright bar in a wooden case, from green to red */
+      .vitals-bar { flex: none; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 4px 10px; padding: 7px 12px; border: 0; background: none; }
+      .vitals-bar::after { content: ""; order: 1; flex: 0 0 100%; }
+      #player-hp { position: relative; flex: none; box-sizing: border-box; height: 66px; padding: 2px 0 0 34px; color: #5a230d; white-space: nowrap; font: 400 17px/22px var(--farm); }
+      #player-hp::before { content: "H"; position: absolute; left: 0; top: 0; box-sizing: border-box; width: 26px; height: 66px; color: #5a230d; text-align: center; font: 400 14px/25px var(--farm);
+        border: 0 solid transparent; border-image: ${ringFrame(['#5b2607', ['#f0922a', '#c9641a'], '#7c3208'], '#e2a868')} 6 fill / 6px stretch; border-width: 1px; }
+      #player-hp::after { content: ""; position: absolute; left: 6px; bottom: 6px; width: 14px; height: calc(36px * var(--share, 1)); background: linear-gradient(90deg, rgba(255, 255, 255, .45) 4px, transparent 0 10px, rgba(0, 0, 0, .16) 0), hsl(calc(var(--share, 1) * 105) 78% 44%); }
+      .vitals-sep { visibility: hidden; width: 0; font-size: 0; margin: 0 -10px 0 0; }
+      #player-gold { flex: none; padding: 5px 9px 5px 27px; color: #7d0f0a; font: 400 15px/18px var(--farm); border: 0; background: ${coin} 7px center / 16px no-repeat, #ffdca6; box-shadow: 0 0 0 2px #b5713a, inset 0 2px 0 #e8c48c; }
+      .cold-pill { order: 2; margin: 0; }
+      #time-pill { order: 0; margin: 0 0 0 auto; padding: 6px 9px 6px 36px; border: 0; color: #4a2210; white-space: nowrap; font: 400 15px/24px var(--farm);
+        background: ${farmSun} 7px center / 24px no-repeat, #ffdca6; box-shadow: 0 0 0 2px #b5713a, 0 0 0 4px #f2b266, 0 0 0 6px #7a3312; }
+      body.world-night #time-pill { background-image: ${farmMoon}; }
+
+      /* Lists and logs: lighter paper, set in */
+      .terminal-log, .chat-log, .skills-list, .inv-list, .players-list, .activity-box, .cmd-bar, .modal-search-row, .login-row, .room-meta {
+        border: 0; border-radius: 0; background: #ffd596; box-shadow: inset 2px 2px 0 #dc9c58, inset -2px -2px 0 #ffeabc; }
+      .modal-body { border: 0; background: none; }
+      .skills-list, .inv-list, .players-list, .room-meta { padding: 6px 9px; }
+      .terminal-log, .chat-log { color: #4a2210; }
+      #buddy-toasts button, .room-meta, .inv-row, .player-row, .ascii-table, input, textarea, select { font-family: var(--farm-text); }
+      .ascii-view, .login-banner, .skill-bar, .activity-bar { font-family: var(--grid); }
+      .login-banner { color: #7a3312; border-color: #b5713a; }
+      input, select, textarea, .fb-input, .fb-select, .fb-textarea, #cmd-input { color: #4a2210; caret-color: #4a2210; accent-color: #4f9a2c; }
+      input:not(.cmd-bar input, .login-row input, .modal-search-row input), select, textarea { background: #ffe9c4; border-color: #b5713a; }
+      input::placeholder, textarea::placeholder, #cmd-input::placeholder { color: #a06a36; }
+      select option { background-color: #ffe9c4; color: #4a2210; }
+      .prompt-glyph { color: #c0501c; }
+
+      .skill-row > .skill-top > span:first-child, .equip-slot { font-family: var(--farm); font-size: 15px; }
+      .skill-lvl { color: #a04c00; font-family: var(--farm); }
+      .skill-bar, .activity-bar { color: #3f8f22; }
+      .skill-row, .inv-row, .equip-row, .player-row, .online-row { border-color: #f0d3a0; }
+      .skill-row:hover, .inv-row:hover, .player-row:hover, .bank-row-v2:hover, .craft-row-v2:hover, .clickable-row:hover, .guide-row-hover:hover, .buddy-marked, #inv-list .buddy-selected { background: #ffd48c; }
+      .equip-item:not(.muted) { color: #12657f; }
+      .buff-pill, .status-pill, .spark-pill { border: 1px solid #b5713a; border-radius: 0; background-color: #ffdca6; }
+      .buffs-bar { background: none; }
+
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .buffs-section, .opt-row, .patch-section, .quest-lock-box {
+        border: 2px solid #e2ab68; border-radius: 0; background-color: #ffdca6; }
+      .bank-pane-top, .bank-col-hdr { background: #fbdba0; }
+      .bank-row-v2:nth-child(even) { background: #fbe6bd; }
+      .bank-row-v2.is-pinned { background: #ffe08a; }
+      .inv-qty { color: #7d0f0a; }
+      .bank-stack-dot { color: #d9a05c; }
+      .patch-banner { background: #ffd98a; color: #5a230d; }
+      .ascii-table th { color: #7a3312; border-color: #d9954e; font-family: var(--farm); }
+      .ascii-table td { border-color: #f0d3a0; }
+      .log-line.log-unread { background: #ffe2a0; }
+      .axp-rate { color: #20610f !important; }
+      .buddy-zone.can-teleport { color: #7a2fb8; }
+      .log-system { color: #6b6a3a; }
+      .online-name.is-ghost { color: #6a4fb0; }
+      .mat-chip.ok { color: #22691a; background: #dff0b8; }
+      .mat-chip.miss { color: #a3261a; background: #ffd9c0; }
+      .buffs-sec-title { color: #7a3312; }
+      .cold-pill.is-freezing, .cold-pill.is-scorching, .cold-pill.is-sandstorm, .cold-pill.is-elixir, .cold-pill.is-garden, .cold-pill.is-warm { border-color: #b5713a; border-radius: 0; background: #ffdca6; color: #5a230d; }
+
+      /* What's coloured for a dark screen, in ink instead: the game's groups, and Buddy's item names */
+      .tier-pill.t-early { color: #6d6a5a; } .tier-pill.t-mid { color: #1f5c94; } .tier-pill.t-high { color: #7a35b0; } .tier-pill.t-end { color: #8f5a00; }
+      .bank-row-v2.cat-glyph .bank-item-name { color: #1f5c94; } .bank-row-v2.cat-gear .bank-item-name { color: #8f5a00; }
+      .bank-row-v2.cat-loot .bank-item-name { color: #8a3a9c; }
+      [style*="rgb(255, 216, 74)"] { color: #b3400a !important; } /* a full stack */
+      [style*="rgb(255, 138, 196)"] { color: #b02a72 !important; }
+      [style*="rgb(208, 162, 247)"] { color: #7a35b0 !important; }
+      [style*="rgb(95, 227, 240)"] { color: #0d6a7c !important; }
+      [style*="color: rgb(255, 255, 255)"] { color: #5c5c70 !important; }
+      [style*="rgb(127, 168, 255)"] { color: #2a4fb0 !important; }
+      [style*="rgb(240, 190, 142)"], .bank-row-v2.cat-ore .bank-item-name { color: #984812 !important; }
+      [style*="rgb(178, 236, 192)"], .bank-row-v2.cat-wood_fish .bank-item-name { color: #27702f !important; }
+      [style*="rgb(150, 240, 216)"], .bank-row-v2.cat-alch .bank-item-name { color: #0f6a58 !important; }
+
+      /* The garden, the well and the map stay dark, as they're drawn for it */
+      .garden-panel, .well-panel, .world-map-wrap, .world-map-viewport, .atlas-hover-card, .wmap-pin { --text: #f6ead2; --muted: #c9b48e; --green: #9be07a; --amber: #ffd23e; --cyan: #9be0ee; --red: #ff9a86; --border: #6b4526; --border-bright: #a8743c; color: #f6ead2; }
+      .garden-panel, .well-panel { border: 2px solid #7a3312; border-radius: 0; }
+      .wmap-route-line { stroke: #ffd23e; }
+
+      /* Buddy's menu, dialogs and bar, whose colours are fixed */
+      .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm, .guide-tooltip { border: 8px solid transparent; border-image: var(--wood) 12 fill / 12px stretch; border-radius: 0; background: none; color: var(--text); box-shadow: none; font-family: var(--farm-text); }
+      .guide-tooltip-line { color: #4a2210; }
+      .actx-title, .ctx-hdr { color: #7a3312; font-family: var(--farm); font-size: 15.5px; font-weight: 400; border-color: #d9954e; }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-menu .actx-row.open > button, .ctx-item:not(:disabled):hover { background: #ffc873; color: #4a2210; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #b08a5e; }
+      .buddy-confirm label { color: var(--muted); }
+      .buddy-confirm .yes { color: #b3261a; }
+      .buddy-amount .yes { color: #2b7318; }
+      .buddy-amount input { border: 2px solid #b5713a; background: #ffe9c4; color: #4a2210; }
+      #buddy-toasts button { border: 2px solid #7a3312; background: #ffdca6; box-shadow: 0 0 0 2px #f2b266, 0 0 0 4px #7a3312; }
+      #buddy-toasts .action .fill { background: rgba(240, 170, 40, .35); }
+      #buddy-toasts .action strong { color: #a01c12; font-weight: 400; }
+      #buddy-toasts .action.cyan strong { color: #0d566e; }
+
+      .buddy-pill { --pill: #7a3312; border-radius: 0; background-color: #ffdca6; font-family: var(--farm); }
+      .buddy-pill[aria-pressed="true"] { background-color: #7a3312; color: #ffdca6; }
+      #buddy-options .choices label:has(:checked) { border-color: #d8341a; background: #ffe9c4; }
+      #buddy-item-line { border-color: #b5713a; background-color: #ffdca6; }
+      .notepad-hdr, .notepad-foot { background: none; border-color: #d9954e; }
+      .notepad-text, .notepad-text:focus { background: none; color: #4a2210; }
+      #buddy-quick button:disabled { border: 1px solid transparent; border-image: var(--plate-off) 4 fill / 4px stretch; background: none; color: #a06a36; }
+      #buddy-quick button.stop, #buddy-quick button.qa-combat { color: #a8201a; }
+      #buddy-quick button.shop { color: #8a4200; }
+      #buddy-quick button.teleport:not(:disabled) { color: #7a2fb8; }
+      #buddy-quick .pad .teleport { font-size: 12.5px; }
+      #buddy-quick button.qa-npc { color: #175a8a; }
+      #buddy-quick button .level, #buddy-quick button .count { color: #8a5630; }
+      #buddy-quick button .players { color: #175a8a; }
+      /* Events: a golden plate. !important as Buddy fills this one in on phones. */
+      #buddy-quick button.qa-grab { border-image: var(--plate-gold) 4 fill / 4px stretch !important; background: none !important; color: #5a230d !important; text-shadow: none !important; box-shadow: none !important; font-weight: 700; }
+
+      @media (max-width: 980px) {
+        .panel, .modal-box, .login-box, #buddy-quick { border-width: 9px; }
+        /* Buddy's phone layout: the buffs beside the bar, under the number */
+        .buddy-phone { --buddy-font: var(--farm); }
+        #buddy-play h2, #buddy-activity b { font-size: 15.5px; font-weight: 400; }
+        #buddy-play h2 { color: #7a3312; }
+        #buddy-activity .state { border: 0; background: #ffdca6; box-shadow: inset 0 0 0 2px #7a3312, inset 0 0 0 4px #e9a050; color: #4a2210; }
+        #buddy-activity .fill { background: #b9dc7c; }
+        #buddy-console { background: #ffd596; }
+        #buddy-console .lines p:nth-last-child(2) { opacity: .85; }
+        #buddy-console .lines p:nth-last-child(3) { opacity: .7; }
+        #buddy-top .panel-header { padding-top: 4px; padding-bottom: 4px; }
+        #buddy-top .vitals-bar { padding-right: 10px; }
+        #buddy-buffs { position: absolute; top: 33px; left: 46px; gap: 5px; padding: 0; }
+        #buddy-buffs button:not(.low) { --rim: #4f9a2c; }
+        #buddy-buffs button.low { --rim: #d8341a; }
+        #buddy-buffs button, #buddy-buffs button::before { border-radius: 0; }
+        #buddy-buffs button::before { background: #ffdca6; }
+        #buddy-tabs button { font-size: 16px; }
+        #buddy-tabs .slots.full { color: #b3261a; }
+        #buddy-quick .pad button { font-size: 12px; }
+      }`,
+    start: followVitals,
+  };
+
+  const THEMES = [catacomb, norse, punky, cubic, tarnished, valley];
 
   // ===== Applying a theme =====
 
@@ -894,40 +1893,85 @@
     current = THEMES.find((theme) => theme.id === id) ?? null;
     root.toggleAttribute('data-askii-theme', Boolean(current));
     // :not(#_) matches everything, and lends the selector the weight of an id.
-    style.textContent = current ? `${current.fonts ?? ''}\n:root[data-askii-theme]:not(#_) {${current.css}}` : '';
+    style.textContent = current ? `${current.fonts ?? ''}\n${textFont(current)}\n:root[data-askii-theme]:not(#_) {${current.css}${CONSOLE_CSS}}` : '';
+    showConsoleFont();
     if (document.readyState !== 'loading') start();
   }
 
   function start() {
-    if (!stop) stop = current?.start?.() ?? null;
+    if (stop || !current) return;
+    const stops = [current.start?.(), markGrids()];
+    stop = () => stops.forEach((end) => end?.());
+  }
+
+  // A theme's own fonts leave out brackets and lines, as those only decorate titles and buttons.
+  // In running text they have to show, so there they come from the next font.
+  const textFont = (theme) => theme.letters.map(([url, weight]) =>
+    `@font-face { font-family: AskiiText; src: url("${url}") format("woff2"); font-weight: ${weight}; unicode-range: U+20-5A, U+5C, U+5E-24FF, U+2580-FFFF; }`).join('\n');
+
+  const CONSOLE_CSS = `
+      .terminal-log, .chat-log, .cmd-bar input, #buddy-console, #buddy-console .lines p, #buddy-answer p { font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace; }
+      &[data-askii-console] :is(.terminal-log, .chat-log, .cmd-bar input, #buddy-console, #buddy-console .lines p, #buddy-answer p):not(.askii-grid) { font-family: AskiiText, "JetBrains Mono", Consolas, monospace; }
+      .terminal-log .askii-grid { font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace; }`;
+
+  // Whether the console is in the theme's font, by theme. Until you choose, it's up to the theme.
+  const CONSOLE_KEY = `${KEY}-console`;
+  function consoleChoices() {
+    try { return JSON.parse(localStorage.getItem(CONSOLE_KEY)) ?? {}; } catch { return {}; }
+  }
+  const themedConsole = () => Boolean(current && (consoleChoices()[current.id] ?? current.themedConsole));
+  function showConsoleFont() {
+    root.toggleAttribute('data-askii-console', themedConsole());
   }
 
   // ===== The picker and the patch notes, in tabs of the game's own windows =====
 
   function makePicker() {
     // Same markup as the game's own options, so it gets the same look.
-    const row = document.createElement('label');
-    row.className = 'opt-row';
-    const text = document.createElement('div');
-    const name = document.createElement('b');
-    name.textContent = 'Theme';
-    const about = document.createElement('div');
-    about.className = 'muted';
-    about.textContent = 'How the whole game looks.';
-    text.append(name, about);
+    const makeRow = (title, note, control) => {
+      const row = document.createElement('label');
+      row.className = 'opt-row';
+      const text = document.createElement('div');
+      const name = document.createElement('b');
+      name.textContent = title;
+      const about = document.createElement('div');
+      about.className = 'muted';
+      about.textContent = note;
+      text.append(name, about);
+      row.append(text, control);
+      return row;
+    };
+
     const select = document.createElement('select');
     select.id = 'askiiland-theme';
     select.append(new Option('None', 'none'), ...THEMES.map((theme) => new Option(theme.name, theme.id)));
     select.value = current?.id ?? 'none';
+
+    const themed = document.createElement('input');
+    themed.type = 'checkbox';
+    themed.id = 'askiiland-theme-console';
+    const showChoice = () => {
+      themed.checked = themedConsole();
+      themed.disabled = !current;
+    };
+    showChoice();
+
     select.addEventListener('change', () => {
       try { localStorage.setItem(KEY, select.value); } catch { /* storage blocked */ }
       apply(select.value);
+      showChoice();
     });
-    row.append(text, select);
+    themed.addEventListener('change', () => {
+      if (!current) return;
+      try { localStorage.setItem(CONSOLE_KEY, JSON.stringify({ ...consoleChoices(), [current.id]: themed.checked })); } catch { /* storage blocked */ }
+      root.toggleAttribute('data-askii-console', themed.checked);
+    });
     const body = document.createElement('div');
     body.id = 'themes-options';
     body.className = 'modal-body options-grid hidden';
-    body.append(row);
+    body.append(
+      makeRow('Theme', 'How the whole game looks.', select),
+      makeRow('Theme font in the console', 'For the terminal and chat. Remembered for each theme.', themed));
     return body;
   }
 
