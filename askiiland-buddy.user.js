@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      2.16.0
+// @version      2.17.0
 // @description  XP/hour and time to next level, right-click menus, and tabs with toasts on small screens
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -17,12 +17,19 @@
 
 // ===== Stack caps: EDIT HERE when the game changes them =====
 
-// The game doesn't send these, they come from its patch notes (v0.2.2).
+// The game doesn't send these, they come from its patch notes (up to v0.5.0).
 // First match wins. Match by name, or by the game's item tag, for example:
 //   { tag: 'armor', cap: 5 },    cap: null means never full
 const STACK_CAPS = [
   { name: /^blank glyph$/i, cap: 50 },
-  { name: /\bglyph\b/i, cap: 100 }, // infused glyphs
+  { name: /^(wind|ember|tide|stone|void|astral) glyph$/i, cap: 10_000 },
+  { name: /\bglyph$/i, cap: 100 }, // any other glyph: a guess
+  { name: /\bsnowflakes?$/i, cap: 10_000 },
+  { name: /^surge crystal$/i, cap: 1_000 },
+  { name: /^ectoplasm$/i, cap: 25 },
+  { name: /\bscroll\b|^waypoint\b/i, cap: 100 },
+  { name: /\b(whetstone|lure|pick oil|axe wax|lantern|cocoa)$/i, cap: 100 }, // not "lure base"
+  { name: /\b(elixir|tonic|draught|overdrive)\b/i, cap: 100 },
 ];
 const DEFAULT_STACK_CAP = 10; // everything else, gear included
 
@@ -47,6 +54,19 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '2.17.0',
+    date: '2026-12-26',
+    title: 'Alchemy & Farming',
+    changes: [
+      'The new Alch/Farm skill has its icon.',
+      'On the map, the recall scroll now follows the town you bound it to.',
+      'A compass button next to the d-pad opens the quest log.',
+      'Buddy\'s settings moved to a tab in the game\'s new options window, so the cog is gone.',
+      'Brew Elixirs opens the crafting window with the alchemy filter on.',
+      'Updated stack sizes for glyphs, scrolls, whetstones, lures, oils, waxes, elixirs, surge crystals, snowflakes and ectoplasm. All and the yellow full-stack counts use them.',
+    ],
+  },
   {
     version: '2.16.0',
     date: '2026-12-24',
@@ -148,6 +168,7 @@ const SKILL_ICONS = [
   [/wood/i, '🪓'],
   [/combat/i, '⚔️'],
   [/glyph/i, '🔮'],
+  [/alch|farm/i, '⚗️'],
 ];
 const skillIcon = (name) => SKILL_ICONS.find(([re]) => re.test(name))?.[1];
 
@@ -173,15 +194,23 @@ function itemAction(name) {
 // A zone row from the "map" command: " @ Old Quarry     Lv 1-5     ( 2p)  E→PLAZA ..."
 const MAP_ROW_RE = /^\s*(?:@\s*)?(\S.*?)\s{2,}.*\(\s*\d+p\)/;
 
-const RECALL_ZONE = 'askiiland plaza'; // where the scroll of recall takes you
+// Where the scroll of recall takes you: the town you bound it to, or else the plaza.
+// Only the town's id is sent, so its name comes from the game's world map.
+function recallZone() {
+  const { player, room } = currentState;
+  const id = player.homeTown || 'plaza';
+  const name = room?.worldAtlas?.tiles?.find((tile) => tile.id === id)?.name;
+  return (name ?? (id === 'plaza' ? 'Askiiland Plaza' : '')).toLowerCase();
+}
 
 // The scrolls in your bag that go to a zone: [{ name, kind, qty }], kind being "waypoint" or "recall".
 function teleportsTo(zone) {
   const inventory = typeof currentState === 'undefined' ? null : currentState?.player?.inventory;
+  if (!inventory) return [];
   const key = zone.toLowerCase();
-  const names = [[`waypoint: ${key}`, 'waypoint'], ...(key === RECALL_ZONE ? [['scroll of recall', 'recall']] : [])];
+  const names = [[`waypoint: ${key}`, 'waypoint'], ...(key === recallZone() ? [['scroll of recall', 'recall']] : [])];
   return names.map(([wanted, kind]) => {
-    const stacks = (inventory ?? []).filter((item) => item.name.toLowerCase() === wanted);
+    const stacks = inventory.filter((item) => item.name.toLowerCase() === wanted);
     return { name: wanted, kind, qty: stacks.reduce((sum, item) => sum + item.qty, 0) };
   }).filter(({ qty }) => qty > 0);
 }
@@ -223,7 +252,7 @@ const buddySettings = {
   },
 };
 
-// What's in the settings window. initial: what it is until you change it.
+// What's in Buddy's tab of the options window. initial: what it is until you change it.
 // With choices ([value, label]) you pick one of them; without, it's on or off.
 const SETTINGS = [
   { key: 'teleportEffect', initial: 'animated', label: 'Teleportation effect',
@@ -240,135 +269,103 @@ function settingValue(key) {
   return valid ? saved : initial;
 }
 
-// ===== Settings window, opened with the cog above the terminal =====
+// ===== Tabs in one of the game's windows: "Askiiland" and "askiiland-buddy" =====
 
-(function settingsWindow() {
+function addBuddyTab(gameBody, buddyBody) {
+  const tabs = [['Askiiland', gameBody], ['askiiland-buddy', buddyBody]].map(([label, body]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tag-pill';
+    btn.textContent = `[${label}]`;
+    btn.addEventListener('click', () => select(body));
+    return { btn, body };
+  });
+  function select(body) {
+    for (const tab of tabs) {
+      tab.btn.classList.toggle('active', tab.body === body);
+      tab.body.classList.toggle('hidden', tab.body !== body);
+    }
+  }
+  const row = document.createElement('div');
+  row.className = 'tag-row';
+  row.append(...tabs.map((tab) => tab.btn));
+  const controls = document.createElement('div');
+  controls.className = 'modal-controls';
+  controls.append(row);
+  gameBody.before(controls);
+  gameBody.after(buddyBody);
+  select(gameBody);
+}
+
+// ===== Buddy's settings, in a tab of the game's options window =====
+
+(function settingsTab() {
   'use strict';
 
-  const logout = document.getElementById('logout-btn');
-  if (!logout) return;
+  const gameBody = document.getElementById('options-body');
+  if (!gameBody) return;
 
   const style = document.createElement('style');
   style.textContent = `
-    #buddy-settings-btn svg { width: 13px; height: 13px; vertical-align: -2px; }
-    #buddy-settings .modal-box { width: min(480px, 94vw); outline: none; }
-    #buddy-settings .setting { display: flex; align-items: center; justify-content: space-between; gap: 14px;
-      flex-wrap: wrap; width: 100%; padding: 10px 8px; border: 0; border-bottom: 1px dashed var(--border); background: none;
-      color: var(--text); font: inherit; text-align: left; }
-    #buddy-settings button.setting { flex-wrap: nowrap; cursor: pointer; }
-    #buddy-settings .setting:last-child { border-bottom: 0; }
-    #buddy-settings .setting:focus-visible { outline: 1px solid var(--green); }
-    #buddy-settings button.setting:hover { background: rgba(108, 240, 139, .06); }
-    #buddy-settings .about { display: block; color: var(--muted); font-size: 11.5px; }
-    #buddy-settings .state { flex: none; color: var(--muted); }
-    #buddy-settings [aria-checked="true"] .state { color: var(--green); font-weight: 700; }
-    #buddy-settings .choices { display: flex; flex: 1 0 100%; gap: 6px; }
-    #buddy-settings .choices label { position: relative; flex: 1; padding: 5px 4px; border: 1px solid var(--border);
+    #buddy-options .opt-row:has(.choices) { flex-wrap: wrap; cursor: default; }
+    #buddy-options .choices { display: flex; flex: 1 0 100%; gap: 6px; }
+    #buddy-options .choices label { position: relative; flex: 1; padding: 5px 4px; border: 1px solid var(--border);
       color: var(--muted); text-align: center; cursor: pointer; }
-    #buddy-settings .choices label:hover { border-color: var(--border-bright); color: var(--text); }
-    #buddy-settings .choices input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-    #buddy-settings .choices label:has(:checked) { border-color: var(--green); background: rgba(108, 240, 139, .12);
+    #buddy-options .choices label:hover { border-color: var(--border-bright); color: var(--text); }
+    #buddy-options .choices input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+    #buddy-options .choices label:has(:checked) { border-color: var(--green); background: rgba(108, 240, 139, .12);
       color: var(--green); font-weight: 700; }
-    #buddy-settings .choices label:has(:focus-visible) { outline: 1px solid var(--green); outline-offset: 2px; }`;
+    #buddy-options .choices label:has(:focus-visible) { outline: 1px solid var(--green); outline-offset: 2px; }`;
   document.head.append(style);
 
-  const cog = document.createElement('button');
-  cog.id = 'buddy-settings-btn';
-  cog.type = 'button';
-  cog.className = 'tab-btn';
-  // Drawn, as the cog character turns into a colored emoji on many devices.
-  cog.innerHTML = `[<svg viewBox="-12 -12 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-    <circle r="6" stroke-width="4"/><circle r="9.5" stroke-width="4" stroke-dasharray="3.73 3.73"/></svg>]`;
-  cog.title = 'Buddy settings';
-  cog.setAttribute('aria-label', 'Buddy settings');
-  logout.before(cog);
-
-  // The game's own window classes, so it looks like the others.
-  const modal = document.createElement('div');
-  modal.id = 'buddy-settings';
-  modal.className = 'modal-backdrop hidden';
-  modal.innerHTML = `
-    <div class="modal-box" role="dialog" tabindex="-1" aria-label="Buddy settings">
-      <div class="panel-header">
-        <span class="box-title">\u2554\u2550[ BUDDY SETTINGS ]\u2550\u2557</span>
-        <button class="tab-btn close" type="button">[X ESC]</button>
-      </div>
-      <div class="modal-body"></div>
-    </div>`;
-  document.body.append(modal);
-
-  function describe(label, about) {
-    const text = document.createElement('span');
-    const note = document.createElement('span');
-    note.className = 'about';
+  // Same markup as the game's own options, so it gets the same look.
+  function makeRow(tag, { label, about }, control) {
+    const row = document.createElement(tag);
+    row.className = 'opt-row';
+    const text = document.createElement('div');
+    const name = document.createElement('b');
+    name.textContent = label;
+    const note = document.createElement('div');
+    note.className = 'muted';
     note.textContent = about;
-    text.append(label, note);
-    return text;
+    text.append(name, note);
+    row.append(text, control);
+    return row;
   }
 
-  function switchRow({ key, label, about }) {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'setting';
-    row.setAttribute('role', 'switch');
-    const state = document.createElement('span');
-    state.className = 'state';
-    row.append(describe(label, about), state);
-    const draw = () => {
-      const on = settingValue(key);
-      row.setAttribute('aria-checked', on);
-      state.textContent = on ? '[ON]' : '[OFF]';
-    };
-    row.addEventListener('click', () => {
-      buddySettings.save({ [key]: !settingValue(key) });
-      draw();
-    });
-    return { row, draw };
+  function switchRow(setting) {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = settingValue(setting.key);
+    input.addEventListener('change', () => buddySettings.save({ [setting.key]: input.checked }));
+    return makeRow('label', setting, input);
   }
 
   // Radio buttons, so the browser keeps just one on.
-  function choiceRow({ key, label, about, choices }) {
-    const row = document.createElement('div');
-    row.className = 'setting';
+  function choiceRow(setting) {
     const group = document.createElement('div');
     group.className = 'choices';
     group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', label);
-    const inputs = choices.map(([value, name]) => {
+    group.setAttribute('aria-label', setting.label);
+    for (const [value, name] of setting.choices) {
       const input = document.createElement('input');
       input.type = 'radio';
-      input.name = `buddy-${key}`;
+      input.name = `buddy-${setting.key}`;
       input.value = value;
-      input.addEventListener('change', () => buddySettings.save({ [key]: value }));
+      input.checked = value === settingValue(setting.key);
+      input.addEventListener('change', () => buddySettings.save({ [setting.key]: value }));
       const button = document.createElement('label');
       button.append(input, name);
       group.append(button);
-      return input;
-    });
-    row.append(describe(label, about), group);
-    const draw = () => inputs.forEach((input) => { input.checked = input.value === settingValue(key); });
-    return { row, draw };
+    }
+    return makeRow('div', setting, group);
   }
 
-  const rows = SETTINGS.map((setting) => (setting.choices ? choiceRow : switchRow)(setting));
-  modal.querySelector('.modal-body').append(...rows.map(({ row }) => row));
-
-  const close = () => {
-    modal.classList.add('hidden');
-    // Back to typing, like the game's windows. Not on phones: it opens the keyboard.
-    if (matchMedia('(hover: hover)').matches) document.getElementById('cmd-input')?.focus();
-  };
-  cog.addEventListener('click', () => {
-    rows.forEach(({ draw }) => draw());
-    modal.classList.remove('hidden');
-    modal.querySelector('.modal-box').focus(); // Tab then goes through the settings
-  });
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal || e.target.closest('.close')) close();
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !modal.classList.contains('hidden')) close();
-  });
+  const body = document.createElement('div');
+  body.id = 'buddy-options';
+  body.className = 'modal-body options-grid';
+  body.append(...SETTINGS.map((setting) => (setting.choices ? choiceRow : switchRow)(setting)));
+  addBuddyTab(gameBody, body);
 })();
 
 // ===== "collapse" button: a small pill, filled while it's on =====
@@ -1770,23 +1767,7 @@ const buddyToasts = (function toasts() {
         ...note.changes.map((change) => make('div', 'quest-clue', `· ${change}`))))));
   buddyBody.id = 'buddy-patch-body';
 
-  const tabs = [['Askiiland', gameBody], ['askiiland-buddy', buddyBody]].map(([label, body]) => {
-    const btn = make('button', 'tag-pill', `[${label}]`);
-    btn.type = 'button';
-    btn.addEventListener('click', () => select(body));
-    return { btn, body };
-  });
-
-  function select(body) {
-    for (const tab of tabs) {
-      tab.btn.classList.toggle('active', tab.body === body);
-      tab.body.classList.toggle('hidden', tab.body !== body);
-    }
-  }
-
-  gameBody.before(make('div', 'modal-controls', make('div', 'tag-row', ...tabs.map((tab) => tab.btn))));
-  gameBody.after(buddyBody);
-  select(gameBody);
+  addBuddyTab(gameBody, buddyBody);
 })();
 
 // ===== Click an unlock in the skill guide to inspect it =====
@@ -1888,7 +1869,7 @@ const buddyToasts = (function toasts() {
   tabs.before(row);
 
   const filters = new Set();   // labels of the buttons that are on, like "[SMITH]"; none means everything
-  let fromStation = false;     // opened at an anvil or fire: start with its filter on
+  let fromStation = false;     // opened at an anvil, fire or alembic: start with its filter on
   let collecting = false;      // while we go through the game's tabs ourselves
 
   // "0/2 iron ore + 1/1 volcanic flux": the matching ones in bold. Says if there were any.
@@ -1987,9 +1968,9 @@ const buddyToasts = (function toasts() {
     if (body.querySelector('.craft-row')) changed(); // else once the recipes have loaded
   });
 
-  // [CRAFT] or [KILN] among the room's buttons, which Buddy's bar presses too.
+  // [CRAFT], [KILN] or [BREW ELIXIRS] among the room's buttons, which Buddy's bar presses too.
   document.getElementById('room-quick-actions')?.addEventListener('click', (e) => {
-    fromStation = /CRAFT|KILN/.test(e.target.closest('button')?.textContent ?? '');
+    fromStation = /CRAFT|KILN|BREW/.test(e.target.closest('button')?.textContent ?? '');
   }, true);
 
   let wasOpen = false;
@@ -2453,6 +2434,7 @@ const buddyToasts = (function toasts() {
     #buddy-quick .north { grid-row: 1; }
     #buddy-quick .south { grid-row: 3; }
     #buddy-quick .map { grid-area: 3 / 3; justify-self: end; padding: 2px 10px; }
+    #buddy-quick .quests { grid-area: 3 / 1; justify-self: start; min-width: 38px; padding: 2px 6px; }
     #buddy-quick .teleport { grid-area: 1 / 3; justify-self: end; padding: 2px 6px; color: #d0a2f7; }
     #buddy-quick .here { padding: 0; color: var(--green); }
     #buddy-quick .pad button:disabled { border: 1px dashed var(--border); background: none; color: var(--border-bright); cursor: default; }
@@ -2525,6 +2507,14 @@ const buddyToasts = (function toasts() {
   const mapBtn = makeButton('map', 'map', 'map');
   mapBtn.title = 'Show the world map in the terminal';
   mapBtn.addEventListener('click', () => document.dispatchEvent(new CustomEvent('buddy:show-terminal')));
+
+  const questsBtn = document.createElement('button');
+  questsBtn.type = 'button';
+  questsBtn.className = 'quests';
+  questsBtn.textContent = '\u{1F9ED}'; // compass
+  questsBtn.title = 'Open the quest log';
+  questsBtn.setAttribute('aria-label', 'Quest log');
+  questsBtn.addEventListener('click', () => document.getElementById('open-quests-btn')?.click());
 
   let drawnItems = '';
   function renderItems() {
@@ -2641,7 +2631,7 @@ const buddyToasts = (function toasts() {
     here.className = 'here';
     here.textContent = '@';
     pad.replaceChildren(padButton('north', exits), teleportBtn, padButton('west', exits), here, padButton('east', exits),
-      padButton('south', exits), mapBtn);
+      questsBtn, padButton('south', exits), mapBtn);
     showPlayers(chips);
   }
 
