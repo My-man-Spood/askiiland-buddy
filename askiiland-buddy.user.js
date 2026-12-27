@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      3.0.0
+// @version      3.1.0
 // @description  XP/hour and time to next level, right-click menus, and a layout for phones
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -53,6 +53,18 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '3.1.0',
+    date: '2026-12-27',
+    title: 'Look Around',
+    changes: [
+      'An Inspect button for the place you\'re in, everywhere: next to Stop on a computer, and under Places on a phone.',
+      'Clicking grab while you\'re walking somewhere asks first, as it cancels your trip.',
+      'On phones, tap the messages at the bottom to open them up: everything so far, in full, with a box to type commands. Inspect opens it for you. Scroll up to read and new messages won\'t pull you back down.',
+      'The bank opens with an empty search, instead of what you last looked for.',
+      'Quests moved out of the phone\'s menu, next to Map, Notes and Teleport.',
+    ],
+  },
   {
     version: '3.0.0',
     date: '2026-12-27',
@@ -1227,6 +1239,7 @@ const buddyToasts = (function toasts() {
     .buddy-confirm label { display: block; margin: 12px 0; color: #86a690; cursor: pointer; }
     .buddy-confirm input { vertical-align: middle; accent-color: #6cf08b; }
     .buddy-confirm div { display: flex; justify-content: flex-end; gap: 8px; }
+    .buddy-grab p { margin: 0 0 14px; }
     .buddy-confirm button { padding: 6px 14px; border: 1px solid #3c7a50; background: none; color: inherit;
       font: inherit; cursor: pointer; }
     .buddy-confirm .yes { border-color: #eb7a7a; color: #eb7a7a; }
@@ -1647,7 +1660,9 @@ const buddyToasts = (function toasts() {
   }
 
   document.addEventListener('buddy:tab', (e) => show(e.detail));
-  document.addEventListener('buddy:show-command-box', () => { if (smallScreen.matches) show('log'); });
+  document.addEventListener('buddy:show-command-box', () => { 
+    if (smallScreen.matches && !app.classList.contains('buddy-console-open')) show('log'); // it's in the open console too
+  });
   // Leaving the small layout brings hidden panels back: scroll those too.
   smallScreen.addEventListener('change', () => {
     buddyToasts?.clear();
@@ -1680,6 +1695,67 @@ const buddyToasts = (function toasts() {
   document.head.append(style);
 })();
 
+// ===== The bank opens with an empty search =====
+
+(function freshBankSearch() {
+  'use strict';
+
+  const search = document.getElementById('modal-search'); // shared with the market
+  const original = window.openPlazaModal;
+  if (!search || typeof original !== 'function') return;
+  window.openPlazaModal = function openPlazaModal(mode, ...rest) {
+    if (mode === 'bank') search.value = '';
+    return original.call(this, mode, ...rest);
+  };
+})();
+
+// ===== "Grabbing will cancel your trip" =====
+
+// Where you're walking to, or null. The game's own route also covers a page refreshed on the way.
+function walkingTo() {
+  if (buddyTrip && Date.now() - buddyTrip.start < buddyTrip.ms + 2000) return buddyTrip.to;
+  const { travelRoute, tiles } = (typeof currentState === 'undefined' ? null : currentState?.room?.worldAtlas) ?? {};
+  if (!(travelRoute?.length >= 2)) return null;
+  return tiles?.find(({ id }) => id === travelRoute.at(-1))?.name ?? 'your destination';
+}
+
+// Calls grab right away, or after asking if you're on your way somewhere.
+function confirmGrab(grab) {
+  const to = walkingTo();
+  if (!to) { grab(); return; }
+  if (document.querySelector('.buddy-grab')) return; // already asking
+  const dialog = document.createElement('dialog');
+  dialog.className = 'buddy-confirm buddy-grab';
+  dialog.innerHTML = `
+    <p></p>
+    <div><button type="button" class="no" autofocus>Keep walking</button><button type="button" class="yes">Grab</button></div>`;
+  dialog.querySelector('p').textContent = `You're walking to ${to}. Grabbing will cancel your trip.`;
+  // Once you've arrived or the event is over, there's nothing left to ask.
+  const { id: room } = currentState.room;
+  const watch = setInterval(() => {
+    if (currentState?.room?.id !== room || !currentState.room.sparkActive) dismiss();
+  }, 250);
+  const dismiss = () => { clearInterval(watch); dialog.close(); dialog.remove(); };
+  dialog.querySelector('.yes').addEventListener('click', () => { dismiss(); buddyTrip = null; grab(); });
+  dialog.querySelector('.no').addEventListener('click', dismiss);
+  dialog.addEventListener('keydown', (e) => e.stopPropagation()); // Esc closes only this
+  dialog.addEventListener('cancel', dismiss); // Esc
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+(function grabButtons() {
+  'use strict';
+
+  // The game's grab buttons, and ours that press them. Typing it doesn't ask.
+  const original = window.sendCmd;
+  if (typeof original !== 'function') return;
+  window.sendCmd = function sendCmd(text, ...rest) {
+    if (/^grab$/i.test(String(text).trim())) confirmGrab(() => original.call(this, text, ...rest));
+    else original.call(this, text, ...rest);
+  };
+})();
+
 // ===== White flash and gold notification on room spark events =====
 
 (function sparkFlash() {
@@ -1704,10 +1780,11 @@ const buddyToasts = (function toasts() {
 
   function showPopup(message) {
     closePopup();
-    if (smallScreen.matches && document.getElementById('app').dataset.tab === 'play') return; // it has a button there
+    const app = document.getElementById('app');
+    if (smallScreen.matches && app.dataset.tab === 'play' && !app.classList.contains('buddy-console-open')) return; // it has a button there
     const close = buddyToasts?.showAction('gold', message, 'Click here to grab', () => {
       popup = null;
-      document.dispatchEvent(new CustomEvent('buddy:send', { detail: 'grab' }));
+      confirmGrab(() => document.dispatchEvent(new CustomEvent('buddy:send', { detail: 'grab' })));
     }, POPUP_MAX_MS, SPARK_MS);
     if (close) popup = { close, room: roomName(), sawPill: false };
   }
@@ -3087,7 +3164,9 @@ const buddyQuick = (function quickActions() {
   pad.className = 'pad';
   const bar = document.createElement('div');
   bar.id = 'buddy-quick';
-  bar.addEventListener('mousedown', (e) => e.preventDefault()); // keep the cursor in the command box
+  bar.addEventListener('mousedown', (e) => {
+    if (!e.target.closest('#buddy-terminal')) e.preventDefault(); // keep the cursor in the command box
+  });
   bar.append(items, actions, pad);
   app.append(bar);
 
@@ -3275,6 +3354,7 @@ const buddyQuick = (function quickActions() {
 
     actions.replaceChildren(
       makeButton('stop', 'stop', 'stop'),
+      makeButton('inspect', 'inspect', 'inspect'), // on its own, it's about the place
       ...chips.map(chipButton),
       ...shops.map(shopButton),
       // Anything that doesn't fit on a d-pad.
@@ -3319,7 +3399,7 @@ const buddyQuick = (function quickActions() {
 
   const style = document.createElement('style');
   style.textContent = `
-    #buddy-top, #buddy-activity, #buddy-more, #buddy-gold, #buddy-play, #buddy-float, #buddy-console { display: none; }
+    #buddy-top, #buddy-activity, #buddy-more, #buddy-gold, #buddy-play, #buddy-float, #buddy-console, #buddy-terminal { display: none; }
     @media (max-width: 980px) {
       #app.buddy-phone { gap: 6px; padding: 6px; }
       .buddy-phone > .panel { display: none !important; }
@@ -3410,12 +3490,17 @@ const buddyQuick = (function quickActions() {
       /* Over the end of the list, which fades out behind it. */
       .buddy-phone[data-tab="play"] #buddy-float { position: relative; z-index: 1; height: 0; padding-block: 0; transform: translateY(-48px); }
       .buddy-phone #buddy-float button { flex: none; height: 42px; min-width: 68px; filter: drop-shadow(0 3px 5px #000); }
+      @media (max-width: 400px) { /* all four on one line */
+        .buddy-phone #buddy-float { gap: 5px; }
+        .buddy-phone #buddy-float button { min-width: 0; padding-inline: min(10px, 2vw); font-size: min(13.5px, 3.6vw); }
+      }
       .buddy-phone #buddy-float .teleport { color: #b980ff; }
 
-      .buddy-phone:not([data-tab="log"]) #buddy-console { display: block; flex: none; padding: 6px 12px 7px; border-top: 1px solid var(--border);
-        background: rgba(0, 0, 0, .35); font-size: 12.5px; line-height: 18px; pointer-events: none; }
+      .buddy-phone:not([data-tab="log"]) #buddy-console { display: block; position: relative; flex: none; padding: 6px 12px 7px; border-top: 1px solid var(--border);
+        background: rgba(0, 0, 0, .35); font-size: 12.5px; line-height: 18px; cursor: pointer; }
+      #buddy-console::after { content: "\\2922"; position: absolute; top: 5px; right: 11px; color: var(--muted); font: 16px/18px sans-serif; }
       #buddy-console p { min-height: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      #buddy-console .cmd { color: var(--muted); }
+      #buddy-console .cmd { padding-right: 24px; color: var(--muted); }
       /* Messages come in at the bottom and push the older ones up, until they fade out at the top. */
       #buddy-console .messages { position: relative; height: 54px; overflow: hidden; }
       #buddy-console .lines { position: absolute; inset: auto 0 0; }
@@ -3428,6 +3513,19 @@ const buddyQuick = (function quickActions() {
         #buddy-console .lines p:nth-last-child(2) { opacity: .5; }
         #buddy-console .lines p:nth-last-child(n+3) { opacity: 0; }
       }
+
+      /* Opened up: the terminal and command box, in place of everything between the activity and the tabs. */
+      #app.buddy-console-open { height: var(--buddy-seen, 100dvh); }
+      #app.buddy-console-open > .panel:not(#buddy-top) { display: none !important; }
+      #app.buddy-console-open > #buddy-quick { flex: 1; }
+      #app.buddy-console-open > #buddy-quick > :not(#buddy-terminal) { display: none; }
+      #app.buddy-console-open > #buddy-quick > #buddy-terminal { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+      #app.buddy-typing > :is(#buddy-activity, #buddy-tabs) { display: none; } /* the keyboard takes half the screen */
+      #buddy-terminal > .panel-header { flex: none; flex-wrap: nowrap; padding: 5px 8px 5px 12px; }
+      #app #buddy-quick #buddy-terminal .tab-btn { min-height: 34px; }
+      #buddy-terminal .terminal-log { flex: 1 1 0; min-height: 0; padding: 10px 12px; overscroll-behavior: contain; }
+      #buddy-terminal .cmd-bar { flex: none; padding: 8px 12px; }
+      #buddy-terminal #cmd-input { min-height: 30px; font-size: 16px; } /* iPhones zoom in on anything smaller */
 
       .buddy-phone #buddy-tabs button { position: relative; flex: 1 1 0; min-width: 0; min-height: 50px; padding: 0; font-size: min(15px, 3.85vw); }
       /* The one you play in. */
@@ -3487,18 +3585,18 @@ const buddyQuick = (function quickActions() {
   play.append(own);
 
   const teleport = button('teleport', '', () => buddyQuick.openTeleports(teleport));
-  const float = make('div', { id: 'buddy-float' }, button('map', 'Map', () => press('map-expand-btn')),
+  const questsBtn = button('quests', 'Quests', () => press('open-quests-btn'));
+  const float = make('div', { id: 'buddy-float' }, questsBtn, button('map', 'Map', () => press('map-expand-btn')),
     button('notes', 'Notes', () => press('open-notes-btn')), teleport);
 
   const cmdLine = make('p', { className: 'cmd' });
   const lines = make('div', { className: 'lines' });
-  const consoleBox = make('div', { id: 'buddy-console' }, cmdLine, make('div', { className: 'messages' }, lines));
+  const consoleBox = make('div', { id: 'buddy-console', role: 'button', tabIndex: 0, title: 'Open the console' }, cmdLine, make('div', { className: 'messages' }, lines));
 
   const gold = make('div', { id: 'buddy-gold' });
-  const questsBtn = button('ascii-btn', 'Quests', () => press('open-quests-btn'));
   const logBtn = button('ascii-btn', 'Log and chat', () => openTab('log'));
   const more = make('section', { id: 'buddy-more', className: 'panel' }, make('div', { className: 'choices' },
-    questsBtn, logBtn,
+    logBtn,
     button('ascii-btn', 'This place', () => openTab('place')),
     button('ascii-btn', 'All buffs', () => press('open-buffs-btn')),
     button('ascii-btn', 'Rankings', () => press('open-ranks-btn')),
@@ -3509,7 +3607,9 @@ const buddyQuick = (function quickActions() {
     button('ascii-btn', 'Log out', () => press('logout-btn'))));
 
   app.append(top, activity, more);
-  bar.append(play, float, consoleBox);
+  const terminal = make('div', { id: 'buddy-terminal' }, make('div', { className: 'panel-header' },
+    make('span', { className: 'box-title' }, '\u250C\u2500[ Console ]'), button('tab-btn', '[X ESC]', () => closeConsole())));
+  bar.append(play, float, consoleBox, terminal);
   document.getElementById('inv-count')?.before(gold);
 
   // ---- Buffs ----
@@ -3687,7 +3787,7 @@ const buddyQuick = (function quickActions() {
         btn.textContent = capital(buddyQuick.shopLabel(shop));
         if (shop.id === 'open-bank-btn') btn.prepend('\u{1F3E6} ');
         return btn;
-      }), ...places()], [...shops.map((shop) => shop.id), ...placeKeys]],
+      }), ...places(), button('inspect', 'Inspect', () => { openConsole(); send('inspect'); })], [...shops.map((shop) => shop.id), ...placeKeys, 'inspect']],
       ['People', people, [...peopleKeys, ...(crowd ? ['players'] : [])]], // their button is on the divider
       ['Exits', () => exits.map(({ dir, name }) => button('exit', `${capital(dir)}: ${name}`, () => send(`go ${dir}`))), exits],
       ['Food', ...itemsOf('Food')],
@@ -3765,7 +3865,7 @@ const buddyQuick = (function quickActions() {
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
       lines.animate([{ transform: `translateY(${line.offsetHeight}px)` }, { transform: 'none' }], { duration: 300, easing: 'ease-out' });
     }
-    if (app.dataset.tab === 'log') return;
+    if (app.dataset.tab === 'log' || consoleOpen()) return;
     const tooTall = line.offsetHeight > lines.parentElement.clientHeight;
     if (tooTall || Date.now() < answersUntil || /\blog-levelup\b/.test(className)) buddyToasts?.show(text, className, boldStart);
   };
@@ -3790,10 +3890,74 @@ const buddyQuick = (function quickActions() {
       const sender = added[0].querySelector?.('.chat-sender');
       const me = currentState?.player?.username;
       if (!sender || sender.textContent === `${me}:`) return;
-      buddyMessage(`${sender.textContent} ${sender.nextSibling?.textContent ?? ''}`, 'log-line');
+      const said = `${sender.textContent} ${sender.nextSibling?.textContent ?? ''}`;
+      buddyMessage(said, 'log-line');
+      if (consoleOpen()) buddyToasts?.show(said, 'log-line'); // chat isn't in the terminal
       if (!['log', 'place'].includes(app.dataset.tab)) setNews(true);
     }).observe(chat, { childList: true });
   }
+
+  // ---- The console opened up: the game's terminal and command box ----
+
+  const form = document.getElementById('cmd-form');
+  const input = document.getElementById('cmd-input');
+  const seen = window.visualViewport;
+  const consoleOpen = () => app.classList.contains('buddy-console-open');
+  let readingAt = null; // how far down you are, if you scrolled up to read
+
+  function openConsole() {
+    if (!on || consoleOpen()) return;
+    for (const el of [log, form]) move(el, (it) => terminal.append(it));
+    app.classList.add('buddy-console-open');
+    buddyToasts?.clear();
+    readingAt = null;
+    log.scrollTop = log.scrollHeight;
+    fitKeyboard();
+    if (matchMedia('(pointer: fine)').matches) input?.focus(); // on a phone the keyboard would cover what you came to read
+  }
+
+  function closeConsole() {
+    if (!consoleOpen()) return;
+    input?.blur(); // puts the keyboard away
+    app.classList.remove('buddy-console-open', 'buddy-typing');
+    for (const el of [log, form]) putBack(el);
+    log.scrollTop = log.scrollHeight; // moving it scrolled it to the top
+    buddyQuick.measureBar();
+  }
+
+  consoleBox.addEventListener('click', openConsole);
+  consoleBox.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    openConsole();
+  });
+  document.getElementById('buddy-tabs')?.addEventListener('click', (e) => {
+    if (e.target.closest('button')) closeConsole();
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    // Menus, windows and questions over it go first. On window, to look before those close.
+    if (e.key === 'Escape' && !document.querySelector('.actx, .ctx-menu:not(.hidden), .modal-backdrop:not(.hidden), dialog[open]')) closeConsole();
+  }, true);
+
+  // The game scrolls down for every message. Not while you're reading, unless it's your own command.
+  log.addEventListener('scroll', () => {
+    readingAt = consoleOpen() && log.scrollHeight - log.clientHeight - log.scrollTop > 30 ? log.scrollTop : null;
+  });
+  new MutationObserver((records) => {
+    if (readingAt === null || !consoleOpen()) return;
+    if (records.some((r) => [...r.addedNodes].some((el) => el.classList?.contains('log-echo')))) readingAt = null;
+    else log.scrollTop = readingAt;
+  }).observe(log, { childList: true });
+
+  // The page doesn't shrink for the keyboard on most phones, it's just covered.
+  function fitKeyboard() {
+    if (!seen || !consoleOpen() || Math.abs(seen.scale - 1) > 0.01) return;
+    app.style.setProperty('--buddy-seen', `${Math.round(seen.height)}px`);
+    app.classList.toggle('buddy-typing', document.documentElement.clientHeight - seen.height > 120);
+    window.scrollTo(0, 0);
+    if (readingAt === null) log.scrollTop = log.scrollHeight;
+  }
+  seen?.addEventListener('resize', fitKeyboard);
 
   // ---- The map: closes once you're on your way, and offers a scroll where one goes ----
 
@@ -3862,6 +4026,11 @@ const buddyQuick = (function quickActions() {
     to(el);
   }
 
+  function putBack(el) {
+    homes.get(el)?.replaceWith(el);
+    homes.delete(el);
+  }
+
   function setLayout() {
     if (smallScreen.matches === on) return;
     on = !on;
@@ -3873,13 +4042,15 @@ const buddyQuick = (function quickActions() {
       update();
     } else {
       closeCrowd();
+      closeConsole();
       for (const [el, home] of homes) home.replaceWith(el);
       homes.clear();
     }
     buddyQuick.measureBar();
   }
 
-  new MutationObserver(() => {
+  new MutationObserver((records) => {
+    if (records.some((r) => r.attributeName === 'data-tab')) closeConsole();
     if (['log', 'place'].includes(app.dataset.tab)) setNews(false);
     buddyQuick.measureBar();
   }).observe(app, { attributeFilter: ['data-tab', 'class'] });
