@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.11.0
+// @version      0.12.0
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -29,6 +29,21 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.12.0',
+      date: '2026-12-27',
+      title: 'Wishing Well',
+      changes: [
+        'Rooms with something special, like the wells and the garden, have a box that fits each theme: an altar with embers, ice, a terminal under warning tape, dark dirt, golden light, or a note with a wooden title board.',
+        'All buttons in those boxes look like the rest of the theme. This should also work for new ones the game adds later.',
+      ],
+    },
+    {
+      version: '0.11.1',
+      date: '2026-12-27',
+      title: 'Greener',
+      changes: ['Valley: the progress bar of your current activity on phones is a solid green, so it is easier to see.'],
+    },
     {
       version: '0.11.0',
       date: '2026-12-27',
@@ -153,6 +168,24 @@
       bar.style.removeProperty('--share');
       bar.style.removeProperty('--halves');
       bar.style.removeProperty('--letters');
+    };
+  }
+
+  // Some rooms have a box of their own above the log, like the garden and the wells. This marks
+  // whatever the game puts there, so new ones are themed too. Buddy moves them on phones.
+  function markRoomBoxes() {
+    const center = document.querySelector('.col-center');
+    if (!center) return () => {};
+    const usual = '.panel-header, .terminal-log, form, [id^="buddy"], [class^="buddy"], #world-event-banner';
+    const mark = () => document.querySelectorAll('.col-center > *, #buddy-play > .own > *').forEach((el) => {
+      if (!el.matches(usual)) el.setAttribute('data-askii-room', '');
+    });
+    mark();
+    const observer = new MutationObserver(mark);
+    observer.observe(center, { childList: true });
+    return () => {
+      observer.disconnect();
+      document.querySelectorAll('[data-askii-room]').forEach((el) => el.removeAttribute('data-askii-room'));
     };
   }
 
@@ -293,23 +326,29 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Stone buttons, pushed in while pressed or active */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
-      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button {
         border: 1px solid #050506; border-radius: 0; color: #f0ece0; font-family: var(--carved);
         background: var(--button);
         box-shadow: inset 1px 1px 0 #96979a, inset -1px -1px 0 #202122, 0 1px 2px #000;
         text-shadow: 0 1px 1px #000; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 4px 9px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      [data-askii-room] button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover { color: #fff0c4; filter: brightness(1.2); }
-      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active,
+      .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_),
       #buddy-tabs button.active, .tab-btn:active, .ascii-btn:active, .mini-btn:active, .login-submit-btn:active, .inv-act-btn:active {
         color: #ffd97a; background: linear-gradient(rgba(60, 14, 8, .75), rgba(17, 17, 18, .75)), var(--rock) #2a1712;
         box-shadow: inset 1px 1px 3px #000, inset -1px -1px 0 #626364; }
       button:disabled { color: #5f6061; filter: grayscale(.6); }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #d6bd80; outline-offset: 1px; }
 
+      /* Room boxes: an altar, a dark slab with a gold edge and embers under it */
+      [data-askii-room] { --room-title: #e6c77e; --room-label: #c08a5a; --room-line: rgba(190, 140, 80, .3); --room-card: rgba(0, 0, 0, .38); --room-ready: #f0b13c;
+        border: 1px solid #8c6d38; background: radial-gradient(ellipse 75% 85% at 50% 112%, rgba(214, 62, 20, .5), rgba(140, 26, 12, .22) 50%, transparent 78%), linear-gradient(rgba(16, 9, 8, .5), rgba(20, 8, 6, .5)), var(--rock-dark) #1b1412;
+        box-shadow: inset 0 0 0 3px #0a0706, inset 0 0 0 4px #4d3b20, inset 0 0 30px #000, 0 2px 10px #000; }
+      [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #ffd97a !important; }
+      /* end */
       /* Life, in an orb */
       .vitals-bar { --life: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
         min-height: 84px; padding: 6px 4px; border: 0; background: none; }
@@ -358,7 +397,7 @@
       .equip-item:not(.muted) { color: #8f96f0; } /* magic blue */
       .buff-pill, .status-pill, .spark-pill { border-color: #4e4f51; border-radius: 0; background-color: rgba(4, 4, 5, .6); }
 
-      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .guide-tooltip, .patch-section {
         border-color: #4e4f51; border-radius: 0; background-color: rgba(7, 7, 8, .85); }
       .ascii-table th { color: #c9ad6d; border-color: #4e4f51; }
       .ascii-table td { border-color: rgba(98, 99, 100, .28); }
@@ -572,24 +611,31 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: black glass with pointed sides, glowing when chosen */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
-      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--chevron) 50% 12 fill / 50% 10px stretch; border-radius: 0; background: none;
         color: #dfe2e3; font-family: var(--narrow); letter-spacing: .06em; text-shadow: 0 1px 2px #000; }
       .mini-btn, .inv-act-btn { border-image-source: var(--chevron-small); border-image-width: 50% 6px; } /* too small for two lines */
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 13.5px; text-transform: uppercase; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 2px 9px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      [data-askii-room] button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         border-image-source: var(--chevron-hot); background: none; color: #fff; }
-      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active, #buddy-tabs button.active {
+      .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
         border-image-source: var(--chevron-on); background: none; color: #fff; text-shadow: 0 0 8px rgba(255, 255, 255, .6), 0 1px 2px #000;
         filter: drop-shadow(0 0 4px rgba(220, 232, 240, .4)); }
       button:active { filter: brightness(.8); }
       button:disabled { border-image-source: var(--chevron-off); color: #6c7377; }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #dfe3e4; outline-offset: 1px; }
 
+      /* Room boxes: cold light on ice, between two silver lines */
+      [data-askii-room] { --room-title: #fff; --room-label: #9fc3dc; --room-line: rgba(170, 200, 220, .26); --room-card: rgba(4, 10, 16, .42); --room-ready: #e9f4fb;
+        background: linear-gradient(90deg, transparent, #cfe0ea 25% 75%, transparent) top / 100% 1px no-repeat,
+          linear-gradient(90deg, transparent, #cfe0ea 25% 75%, transparent) bottom / 100% 1px no-repeat,
+          linear-gradient(90deg, transparent, rgba(92, 142, 176, .4) 10% 90%, transparent); }
+      [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #fff; }
+      /* end */
       /* Health: a bar that empties from both ends towards the middle */
       .vitals-bar { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; padding: 10px 12px 4px;
         border: 0; background: none; }
@@ -631,7 +677,7 @@
       .equip-item:not(.muted) { color: #9cc7e8; }
       .buff-pill, .status-pill, .spark-pill { border-color: #596065; border-radius: 0; background-color: rgba(0, 0, 0, .4); }
 
-      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .guide-tooltip, .patch-section {
         border: 1px solid rgba(205, 211, 214, .24); border-radius: 0; background-color: rgba(10, 13, 16, .8); }
       .guide-tooltip { background-color: #0a0d10; }
       .ascii-table th { color: #fff; border-color: #596065; font-family: var(--narrow); letter-spacing: .1em; }
@@ -819,22 +865,29 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: small cut plates, off-white as cyan is for buffs, cyan edges under the mouse, yellow when chosen */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
-      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--plate) 24 fill / 8px stretch; border-radius: 0; background: none;
         color: #f7dcd4; font-family: var(--tech); font-weight: 700; letter-spacing: .04em; text-shadow: none; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 14px; line-height: 1.3; text-transform: uppercase; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 3px 10px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      [data-askii-room] button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         border-image-source: var(--plate-hot); background: none; color: #fff; }
-      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active, #buddy-tabs button.active {
+      .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
         border-image-source: var(--plate-on); background: none; color: #120c02; text-decoration: none; }
       button:active { filter: brightness(.8); }
       button:disabled { border-image-source: var(--plate-off); color: #8a6462; }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #5ef6ff; outline-offset: 1px; }
 
+      /* Room boxes: a cyan terminal under a strip of warning tape */
+      [data-askii-room] { --room-title: #fcee0a; --room-label: #5ef6ff; --room-line: rgba(94, 246, 255, .28); --room-card: rgba(2, 16, 22, .6); --room-ready: #fcee0a; --muted: #8fb9c0;
+        padding-top: 18px; border: 1px solid transparent; border-image: ${plate('#5ef6ff', 'rgba(8,36,46,.9)')} 24 fill / 14px stretch; }
+      .buddy-phone [data-askii-room] { padding-top: 18px; }
+      [data-askii-room]::before { content: ""; position: absolute; left: 1px; right: 1px; top: 1px; height: 6px; background: repeating-linear-gradient(-45deg, #fcee0a 0 8px, #14100a 0 16px); pointer-events: none; }
+      [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #fcee0a; }
+      /* end */
       /* Health: a number over a strip of slanted cells */
       .vitals-bar { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; padding: 8px 12px 4px; border: 0; background: none; }
       #player-hp { flex: 0 0 100%; box-sizing: border-box; height: 36px; color: #ff6f66; font: 700 18px/20px var(--tech); letter-spacing: .06em;
@@ -872,7 +925,7 @@
       .equip-item:not(.muted) { color: #f7dcd4; }
       .buff-pill, .status-pill, .spark-pill { border-color: #6b2a2b; border-radius: 0; background-color: rgba(4, 2, 6, .5); }
 
-      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .guide-tooltip, .patch-section {
         border: 1px solid #6b2a2b; border-radius: 0; background-color: rgba(24, 11, 16, .8); }
       .quest-card { border-left: 3px solid #d8433d; }
       .guide-tooltip { background-color: #120a0e; }
@@ -1059,7 +1112,7 @@
       .overlay { background-color: transparent; }
       /* ...and dark wells sunk into them, for everything the game writes in light colours. */
       .terminal-log, .chat-log, .skills-list, .inv-list, .players-list, .activity-box, .ascii-view, .cmd-bar, .modal-body,
-      .modal-search-row, .login-row, .room-meta, #buddy-console, .garden-panel, .well-panel, #world-event-banner {
+      .modal-search-row, .login-row, .room-meta, #buddy-console, #world-event-banner {
         --panel: #2f2f2f; --text: #fff; --muted: #b8b8b8; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --red: #ff6b6b; color: #fff;
         border: 0; border-radius: 0; background-color: #2f2f2f; background-image: none; box-shadow: var(--slot); }
       .skills-list, .inv-list, .players-list, .room-meta { padding: 6px 9px; }
@@ -1073,8 +1126,8 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: stone, blue under the mouse, green when chosen */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
-      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         --muted: #d8d8d8; --green: #80ff20; --amber: #ffd83d; --cyan: #7dfcff; --red: #ff9a9a;
         border: 2px solid #000; border-radius: 0; background: var(--stone) #737373; box-shadow: var(--raised);
         color: #fff; font-family: var(--pixel); font-weight: 400; letter-spacing: 0; text-shadow: .12em .12em 0 #2c2c2c; }
@@ -1082,15 +1135,20 @@
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 3px 8px; }
       .mini-btn, .inv-act-btn { border-width: 1px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), inset 0 -2px 0 rgba(0, 0, 0, .3); }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      [data-askii-room] button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         background: linear-gradient(rgba(98, 118, 220, .5), rgba(98, 118, 220, .5)), var(--stone) #7e88bf; color: #ffffa0; }
-      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active, #buddy-tabs button.active {
+      .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
         background: var(--emerald) #3f8f2b; color: #fff; text-decoration: none; }
       button:active { filter: brightness(.85); }
       button:disabled { background: #3b3b3b; color: #9a9a9a; box-shadow: none; }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 0; }
 
+      /* Room boxes: darkened dirt, like the game's old menus */
+      [data-askii-room] { --text: #fff; --muted: #c9b8a6; --room-label: #e0b98c; --room-line: rgba(255, 226, 190, .2); --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --room-title: #ffd83d; --room-card: rgba(0, 0, 0, .35); --room-ready: #80ff20;
+        border: 2px solid #000; background: linear-gradient(rgba(0, 0, 0, .62), rgba(0, 0, 0, .62)), var(--dirt) #79553a; box-shadow: inset 2px 2px 0 #6b4d36, inset -2px -2px 0 #17100a; }
+      [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #ffff80; }
+      /* end */
       /* Health: ten hearts, by halves */
       .vitals-bar { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; padding: 8px 10px 4px; border: 0; background: none; }
       #player-hp { position: relative; flex: 0 0 100%; box-sizing: border-box; height: 18px; padding-left: 172px; color: #8c1212; white-space: nowrap; font: 400 14px/18px var(--pixel); }
@@ -1116,7 +1174,7 @@
       .equip-item:not(.muted) { color: #55ffff; }
       .buff-pill, .status-pill, .spark-pill { --text: #fff; --muted: #ccc; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; border: 1px solid #000; border-radius: 0; background-color: #2f2f2f; }
 
-      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .patch-section {
         --panel: #2f2f2f; --text: #fff; --muted: #b8b8b8; --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --red: #ff6b6b;
         border: 2px solid #1c1c1c; border-radius: 0; background-color: #3c3c3c; color: #fff; }
       .ascii-table th { color: #ffd83d; border-color: #555; font-family: var(--pixel-text); font-weight: 400; }
@@ -1378,22 +1436,29 @@
       .sub-title:has(+ .chat-log)::before { background-image: ${SIGNS.scroll}; }
 
       /* Buttons: a shade lighter than the smoke, over a faint line */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .garden-btn, .garden-tab, .garden-pill-btn,
-      .well-btn, .well-pill, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid rgba(150, 142, 110, .13); border-bottom-color: rgba(150, 142, 110, .42); border-radius: 2px; background: rgba(34, 35, 30, .6); box-shadow: var(--slot);
         color: #d0cdc4; font-family: var(--ash); font-weight: 400; letter-spacing: .01em; text-shadow: 0 1px 2px #000; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 15px; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 2px 10px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      .garden-btn:hover, .garden-tab:hover, .garden-pill-btn:hover, .well-btn:hover, .well-pill:hover, .qa-chip:hover,
+      [data-askii-room] button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         background: var(--band-dim), rgba(34, 35, 30, .6); color: #e6e2d6; }
-      .tab-btn.active, .tag-pill.active, .garden-tab.active, .garden-pill-btn.active, .well-pill.active, #buddy-tabs button.active {
+      .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
         border-color: transparent; background: var(--band), rgba(28, 27, 22, .8); box-shadow: var(--slot-lit); color: #ebe5d3; text-decoration: none; }
       button:active { filter: brightness(.8); }
       button:disabled { border-color: rgba(150, 142, 110, .1); background: none; box-shadow: none; color: #69665b; }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #a89e74; outline-offset: 0; }
 
+      /* Room boxes: golden light falling into the smoke, as at a place to rest */
+      [data-askii-room] { --room-title: #e8d5a0; --room-label: #b9a26c; --room-line: rgba(196, 170, 100, .24); --room-card: rgba(10, 9, 5, .4); --room-ready: #e8cf86;
+        padding-top: 14px; background: ${goldFlecks} 0 4px no-repeat,
+          linear-gradient(90deg, transparent, #d9bd74 50%, transparent) top / 100% 1px no-repeat, linear-gradient(90deg, transparent, rgba(190, 165, 100, .5) 50%, transparent) bottom / 100% 1px no-repeat,
+          radial-gradient(ellipse 60% 100% at 50% 0, rgba(222, 184, 92, .34), rgba(150, 120, 56, .13) 55%, transparent), linear-gradient(90deg, transparent, rgba(52, 44, 24, .75) 12% 88%, transparent); }
+      [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #ecd595; }
+      /* end */
       /* Health: a long thin bar */
       .vitals-bar { flex: none; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; padding: 7px 12px 4px; border: 0; background: none; }
       #player-hp { --room: calc(100% - var(--letters, 8) * 1ch - 18px); flex: 0 0 100%; box-sizing: border-box; height: 24px; color: #d0cdc4; text-align: right; white-space: nowrap;
@@ -1434,7 +1499,7 @@
       .equip-item:not(.muted) { color: #cdb685; }
       .buff-pill, .status-pill, .spark-pill { border-color: rgba(150, 142, 110, .3); border-radius: 0; background-color: rgba(0, 0, 0, .3); }
 
-      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .garden-auto-box, .garden-plot-soil, .guide-tooltip, .patch-section {
+      .quest-card, .trade-col, .bank-pane-v2, .bank-unified-bar, .craft-station-bar, .guide-tooltip, .patch-section {
         border: 1px solid rgba(150, 142, 110, .2); border-radius: 0; background-color: rgba(24, 24, 20, .7); }
       .guide-tooltip { background-color: #121210; }
       .ascii-table th { color: #b9a78a; border-color: rgba(150, 142, 110, .4); font-family: var(--ash); }
@@ -1725,21 +1790,32 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: small wooden plates, a red line around the chosen one */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--plate) 4 fill / 4px stretch; border-radius: 0; background: none;
         color: #4a2210; font-family: var(--farm); font-weight: 400; letter-spacing: 0; text-shadow: none; }
       .mini-btn, .inv-act-btn { border-image-width: 3px; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 14.5px; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 4px 9px; }
-      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover, .qa-chip:hover,
+      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover, [data-askii-room] button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover { border-image-source: var(--plate-hot); background: none; color: #4a2210; }
-      .tab-btn.active, .tag-pill.active, #buddy-tabs button.active { border-image-source: var(--plate-on); background: none; color: #4a2210; text-decoration: none; }
+      .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active { border-image-source: var(--plate-on); background: none; color: #4a2210; text-decoration: none; }
       /* The X that closes a window */
       .tab-btn[id$="close-btn"], #buddy-terminal .tab-btn, #buddy-answer .tab-btn { color: #c9281a; }
       button:active { filter: brightness(.9); }
       button:disabled { border-image-source: var(--plate-off); color: #a06a36; }
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #d8341a; outline-offset: 0; }
 
+      /* Room boxes: a pale note in its own wooden frame, with a board for the title */
+      [data-askii-room] { --room-title: #ffedc4; --room-label: #8f3f00; --room-line: #dfa05c; --room-card: #ffe0a8; --room-ready: #d8341a;
+        padding: 6px; border: 6px solid transparent; border-image: ${ringFrame(['#5b2607', ['#f0922a', '#b4540c'], '#7c3208'], '#ffefcf')} 6 fill / 6px stretch; }
+      .buddy-phone [data-askii-room] { padding: 5px; }
+      [data-askii-room] [class$="-title"] { font-family: var(--farm); }
+      [data-askii-room] > :first-child { margin: -6px -6px 8px; padding: 7px 10px; border: 0; color: #ffe0a8;
+        background: linear-gradient(#d47a2a 0 2px, transparent 0 calc(100% - 3px), #7c3208 0), repeating-linear-gradient(#a34e14 0 11px, #8d400e 0 13px); }
+      [data-askii-room] > :not(:first-child) { margin-inline: 6px; }
+      [data-askii-room] > :last-child { margin-bottom: 4px; }
+      [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #a01c12; }
+      /* end */
       /* Health: an upright bar in a wooden case, from green to red */
       .vitals-bar { flex: none; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 4px 10px; padding: 7px 12px; border: 0; background: none; }
       .vitals-bar::after { content: ""; order: 1; flex: 0 0 100%; }
@@ -1812,9 +1888,8 @@
       [style*="rgb(178, 236, 192)"], .bank-row-v2.cat-wood_fish .bank-item-name { color: #27702f !important; }
       [style*="rgb(150, 240, 216)"], .bank-row-v2.cat-alch .bank-item-name { color: #0f6a58 !important; }
 
-      /* The garden, the well and the map stay dark, as they're drawn for it */
-      .garden-panel, .well-panel, .world-map-wrap, .world-map-viewport, .atlas-hover-card, .wmap-pin { --text: #f6ead2; --muted: #c9b48e; --green: #9be07a; --amber: #ffd23e; --cyan: #9be0ee; --red: #ff9a86; --border: #6b4526; --border-bright: #a8743c; color: #f6ead2; }
-      .garden-panel, .well-panel { border: 2px solid #7a3312; border-radius: 0; }
+      /* The map stays dark, as it's drawn for it */
+      .world-map-wrap, .world-map-viewport, .atlas-hover-card, .wmap-pin { --text: #f6ead2; --muted: #c9b48e; --green: #9be07a; --amber: #ffd23e; --cyan: #9be0ee; --red: #ff9a86; --border: #6b4526; --border-bright: #a8743c; color: #f6ead2; }
       .wmap-route-line { stroke: #ffd23e; }
 
       /* Buddy's menu, dialogs and bar, whose colours are fixed */
@@ -1855,8 +1930,9 @@
         .buddy-phone { --buddy-font: var(--farm); }
         #buddy-play h2, #buddy-activity b { font-size: 15.5px; font-weight: 400; }
         #buddy-play h2 { color: #7a3312; }
-        #buddy-activity .state { border: 0; background: #ffdca6; box-shadow: inset 0 0 0 2px #7a3312, inset 0 0 0 4px #e9a050; color: #4a2210; }
-        #buddy-activity .fill { background: #b9dc7c; }
+        #buddy-activity .state { border: 0; background: #ffdca6; color: #4a2210; }
+        #buddy-activity .state::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 2px #7a3312, inset 0 0 0 4px #e9a050; pointer-events: none; } /* above the fill */
+        #buddy-activity .fill { background: linear-gradient(#b4e05a 0 30%, #97cc3c 0 82%, #7db32c 0); opacity: 1; }
         #buddy-console { background: #ffd596; }
         #buddy-console .lines p:nth-last-child(2) { opacity: .85; }
         #buddy-console .lines p:nth-last-child(3) { opacity: .7; }
@@ -1893,14 +1969,14 @@
     current = THEMES.find((theme) => theme.id === id) ?? null;
     root.toggleAttribute('data-askii-theme', Boolean(current));
     // :not(#_) matches everything, and lends the selector the weight of an id.
-    style.textContent = current ? `${current.fonts ?? ''}\n${textFont(current)}\n:root[data-askii-theme]:not(#_) {${current.css}${CONSOLE_CSS}}` : '';
+    style.textContent = current ? `${current.fonts ?? ''}\n${textFont(current)}\n:root[data-askii-theme]:not(#_) {${ROOM_CSS}${current.css}${CONSOLE_CSS}}` : '';
     showConsoleFont();
     if (document.readyState !== 'loading') start();
   }
 
   function start() {
     if (stop || !current) return;
-    const stops = [current.start?.(), markGrids()];
+    const stops = [current.start?.(), markGrids(), markRoomBoxes()];
     stop = () => stops.forEach((end) => end?.());
   }
 
@@ -1908,6 +1984,34 @@
   // In running text they have to show, so there they come from the next font.
   const textFont = (theme) => theme.letters.map(([url, weight]) =>
     `@font-face { font-family: AskiiText; src: url("${url}") format("woff2"); font-weight: ${weight}; unicode-range: U+20-5A, U+5C, U+5E-24FF, U+2580-FFFF; }`).join('\n');
+
+  // Room boxes: the game gives each one its own dark colours. This clears those, and a theme sets
+  // the box itself plus --room-… for the title, labels, lines, inner cards and what's ready.
+  const ROOM_CSS = `
+      [data-askii-room] { position: relative; box-sizing: border-box; flex: none; margin: 8px 10px; padding: 10px 14px; border: 0; background: none;
+        color: var(--text); font: 13px/1.45 AskiiText, "JetBrains Mono", Consolas, monospace; }
+      [data-askii-room] :not(button, button *, input, select, textarea) { background: none; border-color: var(--room-line); box-shadow: none; color: inherit; font-size: inherit; text-shadow: none; }
+      [data-askii-room] > :first-child { gap: 6px 12px; padding-bottom: 7px; margin-bottom: 7px; }
+      [data-askii-room] [class$="-title"] { color: var(--room-title); font-size: 1.25em; line-height: 1.25; }
+      [data-askii-room] :is(.well-k, .garden-prio-label) { color: var(--room-label); font-size: .92em; }
+      [data-askii-room] .well-line { flex-wrap: nowrap; align-items: baseline; }
+      [data-askii-room] .well-k { flex: none; min-width: 72px; font-weight: 400; letter-spacing: .03em; }
+      [data-askii-room] .muted { color: var(--muted); }
+      [data-askii-room] :is(.well-boost, .g-done, .garden-plot-bar, .garden-plot-art) { color: var(--green); }
+      [data-askii-room] :is(.garden-plot-soil, .garden-plot-mods) { color: var(--muted); }
+      [data-askii-room] :is(.garden-plot-art, .garden-plot-soil, .garden-plot-bar) { font-family: "JetBrains Mono", "Courier New", monospace; }
+      [data-askii-room] :is(.garden-plot, .garden-auto-box, .garden-upg-card, .hopper-chip, .upg-cost-chip) { border: 1px solid var(--room-line); background: var(--room-card); }
+      [data-askii-room] :is(.is-ready, .is-next, .is-upgrade) { border-color: var(--room-ready); }
+      [data-askii-room] :is(.is-ready .garden-plot-art, .upg-badge) { color: var(--room-ready); }
+      [data-askii-room] button { padding: 4px 10px; font-size: 13px; line-height: 1.25; }
+      [data-askii-room] :is(.well-chips, .garden-tabs, .garden-plot-actions, .garden-prio-pills, .garden-upg-btns) { gap: 6px; }
+      [data-askii-room] .well-clean-rows { gap: 6px; }
+      [data-askii-room] .well-line button { margin: 1px 2px; }
+      .buddy-phone [data-askii-room] { margin: 0; padding: 10px 11px; }
+      .buddy-phone [data-askii-room] button { padding: 7px 11px; }
+      .buddy-phone [data-askii-room] .well-line { flex-wrap: wrap; gap: 0 8px; }
+      .buddy-phone [data-askii-room] .well-k { flex: 0 0 100%; }
+      .buddy-phone [data-askii-room] .garden-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }`;
 
   const CONSOLE_CSS = `
       .terminal-log, .chat-log, .cmd-bar input, #buddy-console, #buddy-console .lines p, #buddy-answer p { font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace; }

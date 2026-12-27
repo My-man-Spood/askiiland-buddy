@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      3.2.1
+// @version      3.2.2
 // @description  XP/hour and time to next level, right-click menus, and a layout for phones
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -53,6 +53,14 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '3.2.2',
+    date: '2026-12-27',
+    title: 'Room for More',
+    changes: [
+      'On phones, new boxes the game adds for special rooms, like the ones for the garden and the wells, will show up in Adventure by themselves.',
+    ],
+  },
   {
     version: '3.2.1',
     date: '2026-12-27',
@@ -4149,7 +4157,9 @@ const buddyQuick = (function quickActions() {
     if (on) {
       move(vitals, (el) => vitalsBox.prepend(el));
       move(document.getElementById('buddy-collapse'), (el) => document.querySelector('.inv-block .tab-group')?.after(el));
-      for (const id of ['world-event-banner', 'garden-panel', 'well-panel']) move(document.getElementById(id), (el) => own.append(el));
+      // The event banner, and the boxes some rooms have between the terminal's title and its log.
+      const boxes = document.querySelectorAll('#world-event-banner, .col-center > div:not(.panel-header, .terminal-log, [id^="buddy"], [class^="buddy"])');
+      for (const box of boxes) move(box, (el) => own.append(el));
       update();
     } else {
       setText(slots, '');
