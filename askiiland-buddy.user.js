@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      3.2.2
+// @version      3.4.0
 // @description  XP/hour and time to next level, right-click menus, and a layout for phones
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -53,6 +53,37 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '3.4.0',
+    date: '2026-12-27',
+    title: 'Small Talk',
+    changes: [
+      'Works with the game\'s v0.6.1.',
+      'The people around you are back in the quick bar and Adventure, now by their full name. Right-click them, or hold them on a phone, for the game\'s shortcuts, like barter.',
+      'On phones, talking to someone opens over the bottom of the screen, on any tab, with choices big enough to tap.',
+      'Teleporting also finds the scrolls in your scroll case: the teleport menu, the zones on the map and the right-click menus. Those in your bag go first.',
+      'Quest puzzles show up at the top of Adventure on phones.',
+      'The Inspect button in Adventure has a magnifying glass.',
+      'The market has the bank\'s buttons: BUY 5, BUY 1, X for any amount, and ALL for as many as you can carry and pay for. BUY 5 only shows when there are more than 5.',
+      'Clicking a zone on the map always takes you there, also when you have a scroll for it. To teleport, right-click it, or hold it on a phone: that choice is purple. You can turn this off in the options, under Always travel on left click.',
+      'Ghosts: the game\'s ghost debuff now tells you how to come back when you click it. Once it runs out, a ghost that says you are ready to revive stays with your buffs for as long as you are dead.',
+      'The quick bar and Adventure have a button to resurrect at the Sunlit Well and in the tavern, where it is greyed out until the 10 minutes are up.',
+      'The quest log is now the game\'s own, as it has tabs too. It opens on your ongoing quests, followed by those not started and those done. It also takes the full height of the screen, on every tab. On phones, the list is at the top and the quest you pick below it, half and half, and the clues scroll.',
+      'With all skills shown in the crafting window, a skill no longer disappears when you fold all of its categories.',
+    ],
+  },
+  {
+    version: '3.3.0',
+    date: '2026-12-27',
+    title: 'Archaeology',
+    changes: [
+      'In a sandstorm, the button to dig for relics counts down until you can dig again. The first time, press it once more after digging: the game then says how long the wait is, and the button remembers it.',
+      'On phones, Adventure starts with the crafting stations: the anvil, hearth and alembic, greyed out when the place doesn\'t have them. Press one to see its recipes. A kiln or crucible shows up where there is one.',
+      'The button to brew elixirs is gone from the quick bar and Adventure, as it only opened the crafting window. Same for the kiln button in Adventure.',
+      'In Adventure, everything to gather or fight has the icon of its skill again.',
+      'Alchemy and farming have a seedling as their icon.',
+    ],
+  },
   {
     version: '3.2.2',
     date: '2026-12-27',
@@ -278,7 +309,7 @@ const SKILL_ICONS = [
   [/wood/i, '🪓'],
   [/combat/i, '⚔️'],
   [/glyph/i, '🔮'],
-  [/alch|farm/i, '⚗️'],
+  [/alch|farm/i, '🌱'],
 ];
 const skillIcon = (name) => SKILL_ICONS.find(([re]) => re.test(name))?.[1];
 
@@ -313,16 +344,82 @@ function recallZone() {
   return (name ?? (id === 'plaza' ? 'Askiiland Plaza' : '')).toLowerCase();
 }
 
-// The scrolls in your bag that go to a zone: [{ name, kind, qty }], kind being "waypoint" or "recall".
+// Scrolls that take you somewhere. Waypoints are named after their zone: "waypoint: obsidian depths".
+const TELEPORTS = [/^scroll of recall$/i, /^(?:scroll of )?waypoint\b/i];
+
+// All of them, in your bag or in the scroll case a quest gives: [{ name, qty }], in lower case.
+function teleportScrolls() {
+  const player = typeof currentState === 'undefined' ? null : currentState?.player;
+  const found = new Map();
+  for (const { name, qty } of [...player?.inventory ?? [], ...inScrollCase(player)]) {
+    const key = name.toLowerCase();
+    if (qty > 0 && TELEPORTS.some((re) => re.test(name))) found.set(key, (found.get(key) ?? 0) + qty);
+  }
+  return [...found].map(([name, qty]) => ({ name, qty })).sort((a, b) => a.name.localeCompare(b.name)); // "scroll..." first
+}
+
+const inScrollCase = (player) => (player?.hasScrollCase && typeof window.sendScrollCaseAction === 'function' ? player.scrollCase ?? [] : []);
+
+// From the bag first, which frees up a slot.
+function useTeleport(name) {
+  const { player } = currentState;
+  const stored = inScrollCase(player).find((item) => item.name.toLowerCase() === name && item.qty > 0);
+  if (stored && !player.inventory.some((item) => item.name.toLowerCase() === name)) window.sendScrollCaseAction('use', stored.itemId);
+  else document.dispatchEvent(new CustomEvent('buddy:send', { detail: `use ${name}` }));
+}
+
+// Your scrolls that go to a zone: [{ name, kind, qty }], kind being "waypoint" or "recall".
 function teleportsTo(zone) {
-  const inventory = typeof currentState === 'undefined' ? null : currentState?.player?.inventory;
-  if (!inventory) return [];
+  if (typeof currentState === 'undefined' || !currentState?.player) return [];
   const key = zone.toLowerCase();
-  const names = [[`waypoint: ${key}`, 'waypoint'], ...(key === recallZone() ? [['scroll of recall', 'recall']] : [])];
-  return names.map(([wanted, kind]) => {
-    const stacks = inventory.filter((item) => item.name.toLowerCase() === wanted);
-    return { name: wanted, kind, qty: stacks.reduce((sum, item) => sum + item.qty, 0) };
-  }).filter(({ qty }) => qty > 0);
+  const kinds = { [`waypoint: ${key}`]: 'waypoint', ...(key === recallZone() ? { 'scroll of recall': 'recall' } : {}) };
+  return teleportScrolls().filter(({ name }) => kinds[name]).map((scroll) => ({ ...scroll, kind: kinds[scroll.name] }))
+    .sort((a, b) => (a.kind === 'recall') - (b.kind === 'recall'));
+}
+
+// Losing a fight turns you into a ghost. For the first 10 minutes there's a debuff, and only the Sunlit Well
+// brings you back. After that the tavern does too, but nothing says you're still dead, except the mark by
+// your name in the list of players.
+function isGhost() {
+  const { player, room } = currentState ?? {};
+  return Boolean(player?.isGhost || room?.players?.find((p) => p.username === player?.username)?.isGhost);
+}
+const isGhostDebuff = ({ id, label }) => /ghost|spirit|spectral|ethereal|tether|\bdead\b|\bdeath\b|\u2620/i.test(`${id} ${label}`) && isGhost();
+// Seconds left, which may only be in its name: "Ghost (9:12)".
+function secondsLeft({ remSec, label }) {
+  const [, min, sec] = label.match(/(\d+):(\d\d)\b/) ?? [];
+  return remSec ?? (min ? min * 60 + Number(sec) : 0);
+}
+// Only while it's running: the game can leave it in the list after that.
+const ghostDebuff = () => currentState.player.buffs?.find((b) => isGhostDebuff(b) && secondsLeft(b) > 0);
+
+function debuffTime() {
+  const debuff = ghostDebuff();
+  const sec = debuff ? secondsLeft(debuff) : 0;
+  return sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : '';
+}
+
+// By the game's own message for when you die.
+function ghostTip() {
+  const debuff = ghostDebuff();
+  const how = debuff ? `You are dead! Revive early at the Sunlit Well, or wait ${debuffTime()} to revive at the tavern (The Cozy Tankard).`
+    : 'Ready to revive! You are still dead: go to the tavern (The Cozy Tankard) or the Sunlit Well.';
+  return `${how} Only ghosts can harvest ectoplasm: gather wisp in the Ruins, Crypts or Sanctum.`;
+}
+
+const atSunlitWell = ({ player, room }) => /\bsunlit well\b/i.test(`${room.id.replace(/_/g, ' ')} ${room.name} ${player.well?.inWell ? player.well.wellName : ''}`);
+const canRevive = () => isGhost() && (atSunlitWell(currentState) || /tavern|tankard/i.test(`${currentState.room.id} ${currentState.room.name}`));
+
+// In the tavern, the button to resurrect is off until the game's debuff has run out.
+function labelRevive() {
+  const tooEarly = isGhost() && !atSunlitWell(currentState) && Boolean(ghostDebuff());
+  const wait = tooEarly ? debuffTime() : '';
+  for (const btn of document.querySelectorAll('#buddy-quick button.revive')) {
+    const text = `\u{1F47B} ${btn.closest('#buddy-play') ? 'Resurrect' : 'resurrect'}${wait ? ` (wait ${wait})` : ''}`;
+    if (btn.textContent !== text) btn.textContent = text;
+    btn.setAttribute('aria-disabled', tooEarly);
+    btn.tabIndex = tooEarly ? -1 : 0;
+  }
 }
 
 // Items with one of these tags can be used. buff: whetstones, lures
@@ -442,6 +539,8 @@ const SETTINGS = [
     choices: [['none', 'None'], ['name', 'Name only'], ['animated', 'Animated']] },
   { key: 'clearOnTeleport', initial: true, label: 'Clear terminal when teleporting',
     about: 'Empties the terminal just before you use a recall or waypoint scroll.' },
+  { key: 'clickTravels', initial: true, label: 'Always travel on left click',
+    about: 'Clicking a zone on the map takes you there right away. To teleport, right-click it, or hold it on a phone. Turn this off to choose each time you have a scroll for the zone.' },
 ];
 
 function settingValue(key) {
@@ -1143,10 +1242,9 @@ const buddyToasts = (function toasts() {
     return sorted;
   }
 
-  // ---- What can be right-clicked: selector -> { title, actions, merge, sameAs } ----
+  // ---- What can be right-clicked: selector -> { title, actions, merge } ----
 
   // merge: puts the actions among the items the game has for it. Without it, they go on top.
-  // sameAs: another element, whose menu in the game to open instead.
 
   const TARGETS = {
     '#inv-list .inv-row': (row) => {
@@ -1200,10 +1298,9 @@ const buddyToasts = (function toasts() {
     '#room-meta .npc-meta': (btn) => {
       const id = btn.textContent.match(/\(talk (.+)\)$/)?.[1];
       return id && {
-        title: btn.textContent,
+        title: btn.dataset.ctxName ?? btn.textContent,
         actions: [['Talk', () => send(`talk ${id}`)]],
-        // The game has a menu for them, but only on their button.
-        sameAs: [...document.querySelectorAll('.qa-chip[data-ctx-kind="npc"]')].find((chip) => chip.dataset.ctxId === id),
+        merge: (items) => items, // the game's menu has it all
       };
     },
     '#ascii-view .map-dir': (el) => ({
@@ -1215,9 +1312,22 @@ const buddyToasts = (function toasts() {
       if (!zone) return null;
       if (zone.toLowerCase() === roomName()) return { title: `${zone} (you are here)`, actions: [] };
       return { title: zone, actions: [
-        ...teleportsTo(zone).map(({ name, kind, qty }) => run(`Teleport (${kind} x${qty})`, `use ${name}`)),
+        ...teleportsTo(zone).map(({ name, kind, qty }) => [`Teleport (${kind} x${qty})`, () => useTeleport(name)]),
         run('Travel here', `move ${zone.toLowerCase()}`),
       ] };
+    },
+    // On the map. The game's menu can only take you there on foot.
+    '.wmap-pin[data-tid]': (pin) => {
+      const tile = currentState.room.worldAtlas?.tiles?.find((t) => t.id === pin.dataset.tid);
+      const scrolls = tile?.visited && !tile.current ? teleportsTo(tile.name) : [];
+      const leave = () => document.dispatchEvent(new CustomEvent('buddy:left-by-map'));
+      const teleports = scrolls.map(({ name, kind, qty }) => [`Teleport (${kind} x${qty})`, () => { useTeleport(name); leave(); }]);
+      return { title: tile?.name ?? pin.dataset.tid, actions: teleports, merge(items) {
+        const walks = (item) => /travel here/i.test(item.label);
+        const at = items.findIndex(walks) + 1; // or on top
+        const own = items.map((item) => (walks(item) ? { ...item, onClick: () => { item.onClick(); leave(); } } : item));
+        return [...own.slice(0, at), ...teleports, ...own.slice(at)];
+      } };
     },
     // Only the game has a menu here. ALL becomes what fits in your bag, and X... is new.
     '.bank-row-v2[data-bank-item]': (row) => {
@@ -1272,6 +1382,7 @@ const buddyToasts = (function toasts() {
     .buddy-confirm .yes { border-color: #eb7a7a; color: #eb7a7a; }
     .buddy-marked { background: rgba(108, 240, 139, .08); } /* the game's own hover colour */
     .actx-row { position: relative; }
+    :is(.actx, .ctx-menu) .buddy-teleport:not(:hover, :focus) { color: var(--purple, #d0a2f7); } /* like zones you have a scroll for */
     .actx-row.has-sub > button::after { content: '\\25B8'; float: right; margin-left: 16px; }
     .actx-sub { display: none; min-width: 90px; padding: 4px 0; background: #0a110d; border: 1px solid #3c7a50; }
     .actx-sub button { white-space: nowrap; }
@@ -1368,6 +1479,7 @@ const buddyToasts = (function toasts() {
     btn.type = 'button';
     if (menu === gameMenu) btn.className = 'ctx-item';
     btn.textContent = label;
+    btn.classList.toggle('buddy-teleport', /\bTeleport \(/.test(label));
     btn.disabled = action === null;
     row.append(btn);
 
@@ -1464,12 +1576,6 @@ const buddyToasts = (function toasts() {
       const el = e.target.closest?.(selector);
       const info = el && describe(el, e);
       if (!info) continue;
-      if (gameShow && info.sameAs) {
-        e.preventDefault();
-        e.stopPropagation();
-        document.dispatchEvent(new CustomEvent('buddy:menu-of', { detail: { el: info.sameAs, x: e.clientX, y: e.clientY } }));
-        return;
-      }
       target = { el, selector, describe, info };
       return;
     }
@@ -1876,7 +1982,7 @@ function confirmGrab(grab) {
       const usable = Boolean(actionType) && !['equip', 'burn'].includes(actionType);
       items.set(name, { qty: (items.get(name)?.qty ?? 0) + qty, usable });
     }
-    const left = new Map((player.buffs ?? []).filter((b) => b.remSec).map((b) => [buffKey(b), b.remSec]));
+    const left = new Map((player.buffs ?? []).filter((b) => b.remSec && !isGhostDebuff(b)).map((b) => [buffKey(b), b.remSec]));
     if (before) {
       const longer = [...left].filter(([key, sec]) => sec > (before.left.get(key) ?? 0) + 2).map(([key]) => key);
       const used = [...before.items].filter(([name, { qty, usable }]) => usable && (items.get(name)?.qty ?? 0) < qty).map(([name]) => name);
@@ -1958,7 +2064,7 @@ function confirmGrab(grab) {
     const player = typeof currentState === 'undefined' ? null : currentState?.player;
     if (!player) return;
     learn(player);
-    const ending = (player.buffs ?? []).filter((b) => b.remSec > 0 && b.remSec <= WARN_SEC);
+    const ending = (player.buffs ?? []).filter((b) => b.remSec > 0 && b.remSec <= WARN_SEC && !isGhostDebuff(b));
     for (const [id, close] of warned) {
       if (ending.some((b) => b.id === id)) continue;
       close(); // renewed, or ran out
@@ -2386,114 +2492,169 @@ function confirmGrab(grab) {
   }).observe(log, { childList: true });
 })();
 
-// ===== Quest journal: active and completed tabs, and quests that fold open =====
+// ===== Ghost: shown with your buffs for as long as you're dead =====
 
-(function questJournal() {
+(function ghostBuff() {
+  'use strict';
+
+  const bar = document.getElementById('buffs-bar');
+  const roomMeta = document.getElementById('room-meta');
+  if (!bar || !roomMeta) return;
+
+  // For once the game's own debuff has run out.
+  const pill = document.createElement('span');
+  pill.className = 'buff-pill buddy-ghost';
+  pill.textContent = '\u{1F47B} Ghost';
+  const style = document.createElement('style');
+  style.textContent = `
+    #buffs-bar .buddy-ghost { cursor: pointer; }
+    #buddy-ghost-tip { position: fixed; z-index: 99999; box-sizing: border-box; width: max-content; padding: 4px 9px;
+      border: 1px solid var(--border-bright); background-color: #0c1116; color: var(--text); font-size: 12.5px; line-height: 1.45; pointer-events: none; }`;
+  document.head.append(style);
+
+  // A tooltip on ours. Our own, as the game replaces what's in the bar every second, which closes the browser's.
+  // A click tells the rest, on the game's debuff as well.
+  const tip = document.createElement('div');
+  tip.id = 'buddy-ghost-tip';
+  tip.className = 'guide-tooltip hidden'; // themed like the game's
+  tip.setAttribute('role', 'tooltip');
+  tip.textContent = 'Ready to revive';
+  document.body.append(tip);
+  let mouse = null; // [x, y] while over the bar
+
+  function showTip() {
+    const over = Boolean(mouse) && pill.contains(document.elementFromPoint(...mouse));
+    tip.classList.toggle('hidden', !over);
+    if (!over) return;
+    const { left, top, bottom } = pill.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(left, innerWidth - tip.offsetWidth - 8))}px`;
+    const below = bottom + 6;
+    tip.style.top = `${below + tip.offsetHeight < innerHeight ? below : Math.max(8, top - tip.offsetHeight - 6)}px`;
+  }
+
+  // The game empties or hides the bar with every update.
+  function mark() {
+    const debuff = ghostDebuff();
+    if (debuff) bar.children[currentState.player.buffs.indexOf(debuff)]?.classList.add('buddy-ghost');
+    if (debuff || !isGhost()) { pill.remove(); return; }
+    if (bar.firstChild !== pill) bar.prepend(pill);
+    bar.classList.remove('hidden');
+  }
+  function update() {
+    if (typeof currentState === 'undefined' || !currentState?.player) return;
+    mark();
+    showTip();
+  }
+  new MutationObserver(update).observe(roomMeta, { childList: true });
+  update();
+
+  // Wherever the mouse is, as the bar can come and go under it.
+  document.addEventListener('mousemove', (e) => {
+    const over = bar.contains(e.target);
+    if (!over && !mouse) return;
+    mouse = over ? [e.clientX, e.clientY] : null;
+    showTip();
+  });
+  document.documentElement.addEventListener('mouseleave', () => { mouse = null; showTip(); });
+  bar.addEventListener('click', (e) => { // by place, as it may have been replaced since you pressed
+    if (document.elementFromPoint(e.clientX, e.clientY)?.closest('.buddy-ghost')) buddyToasts?.show(ghostTip(), 'log-line');
+  });
+})();
+
+// ===== Quest log: ongoing quests first =====
+
+(function questLog() {
   'use strict';
 
   const body = document.getElementById('quests-body');
   const openBtn = document.getElementById('open-quests-btn');
-  if (!body || !openBtn) return;
+  if (!body || !openBtn || typeof questListFilter === 'undefined') return;
 
+  // As tall as the screen whatever is in it, with the list and the quest each scrolling on their own.
   const style = document.createElement('style');
   style.textContent = `
-    #quests-body .quest-header { cursor: pointer; }
-    #quests-body .quest-header > :first-child::before { content: '\\25B8'; display: inline-block; width: 1.3em; }
-    #quests-body .quest-header[aria-expanded="true"] > :first-child::before { content: '\\25BE'; }
-    #quests-body .quest-header[aria-expanded="false"] { margin-bottom: 0; }`;
+    #quests-modal .modal-box { height: calc(100vh - 20px); height: calc(100dvh - 20px); max-height: none; }
+    #quests-body { flex: 1 1 auto; min-height: 0; }
+    #quests-body:has(> .q2-grid) { display: flex; overflow: hidden; }
+    #quests-body > .q2-grid { flex: 1; min-width: 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+    #quests-body .q2-list { flex: 1; min-height: 0; max-height: none; }
+    /* Of the quest you picked, only the objectives or clues scroll, not its title and tabs. */
+    #quests-body .q2-detail { display: flex; flex-direction: column; min-height: 0; max-height: none; overflow: hidden; }
+    #quests-body .q2-detail > * { flex: none; }
+    #quests-body .q2-detail > :is(.q2-dossier-body, .q2-avail-card) { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    #quests-body .q2-dossier-body > * { flex: none; }
+    @media (max-width: 800px) {
+      /* Half for the list, half for the quest you picked. */
+      #quests-body > .q2-grid { display: flex; flex-direction: column; gap: 10px; }
+      #quests-body .q2-left-col { flex: 1 1 0; min-height: 0; }
+      #quests-body .q2-list { border-right: 0; padding-right: 0; }
+      #quests-body .q2-detail { flex: 1 1 0; padding: 8px 0 0; border-top: 1px dashed var(--border-bright); }
+      #quests-body .q2-detail-tabs { margin-bottom: 6px; }
+    }
+    @media (max-width: 800px) and (max-height: 560px) { /* no room for that */
+      #quests-body .q2-detail { overflow-y: auto; }
+      #quests-body .q2-detail > :is(.q2-dossier-body, .q2-avail-card) { flex: none; }
+    }
+    #quests-body .q2-item { flex-shrink: 0; }`;
   document.head.append(style);
 
-  const row = document.createElement('div');
-  row.className = 'tag-row';
-  const controls = document.createElement('div');
-  controls.className = 'modal-controls hidden';
-  controls.append(row);
-  body.before(controls);
+  // The game's tabs, in our order: [its label, ours]
+  const TABS = [['ONGOING'], ['UNCOMPLETED', 'NOT STARTED'], ['DONE']];
 
-  const none = document.createElement('div');
-  none.className = 'muted';
-
-  let shown = 'Active';
-  const tabs = ['Active', 'Completed'].map((label) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'tag-pill';
-    btn.addEventListener('click', () => {
-      shown = label;
-      update();
-      body.scrollTop = 0;
-    });
-    row.append(btn);
-    return { label, btn };
-  });
-
-  const opened = new Set(); // names of the quests folded open
-  let focused = null;       // name of the quest the keyboard is on
-
-  // "[COMPLETED] The Silent Well": the tab says as much, so only the name is left.
-  function prepare(card) {
-    const title = card.querySelector('.quest-header > span');
-    const [, status, name] = title.textContent.match(/^\s*\[(\w+)\]\s*(.*)$/s) ?? [null, '', title.textContent];
-    title.textContent = name;
-    card.dataset.tab = status === 'COMPLETED' ? 'Completed' : 'Active';
-    card.dataset.quest = name;
-    const header = title.parentElement;
-    header.tabIndex = 0;
-    header.setAttribute('role', 'button');
-  }
-
-  function update() {
-    observer.disconnect(); // don't react to our own changes
-    none.remove();
-    const cards = [...body.querySelectorAll('.quest-card')];
-    controls.classList.toggle('hidden', !cards.length); // the game has its own message for no quests at all
-    for (const card of cards) {
-      if (!card.dataset.tab) prepare(card);
-      const { tab, quest } = card.dataset;
-      const header = card.querySelector('.quest-header');
-      card.classList.toggle('hidden', tab !== shown);
-      header.setAttribute('aria-expanded', opened.has(quest));
-      card.querySelector('.quest-clues-list').classList.toggle('hidden', !opened.has(quest));
-      if (quest === focused && document.activeElement === document.body) header.focus({ preventScroll: true });
+  function arrange() {
+    const row = body.querySelector('.q2-left-col > .q2-tab-row');
+    if (!row) return;
+    const tabs = [...row.children];
+    const rank = (tab) => {
+      const at = TABS.findIndex(([label]) => tab.textContent.startsWith(label));
+      return at < 0 ? TABS.length : at; // ones we don't know go last
+    };
+    row.append(...tabs.sort((a, b) => rank(a) - rank(b)));
+    for (const tab of tabs) {
+      for (const [label, ours] of TABS) if (ours && tab.textContent.startsWith(label)) tab.textContent = tab.textContent.replace(label, ours);
     }
-    for (const { label, btn } of tabs) {
-      const count = cards.filter((card) => card.dataset.tab === label).length;
-      btn.textContent = `[${label} ${count}]`;
-      btn.classList.toggle('active', label === shown);
-      if (label === shown && cards.length && !count) {
-        none.textContent = `No ${label.toLowerCase()} quests.`;
-        body.append(none);
-      }
-    }
-    observer.observe(body, { childList: true });
+    const none = body.querySelector('.q2-list > .muted');
+    if (none) none.textContent = none.textContent.replace(/No uncompleted quests.*/, 'No quests left to start right now.');
   }
 
-  function toggle(quest) {
-    if (!opened.delete(quest)) opened.add(quest);
-    update();
+  // The game starts at the top of the objectives or clues each time it redraws them. Go back to where you were.
+  const readingNow = () => ['.q2-dossier-title', '.q2-detail-tabs .active']
+    .map((part) => body.querySelector(part)?.textContent.replace(/\(\d+\)$/, '')).join();
+  const drawGame = window.renderQuestsModal;
+  if (typeof drawGame === 'function') {
+    window.renderQuestsModal = (...args) => {
+      const before = readingNow();
+      const top = body.querySelector('.q2-dossier-body')?.scrollTop;
+      drawGame(...args);
+      if (top && readingNow() === before) body.querySelector('.q2-dossier-body').scrollTop = top;
+    };
   }
 
-  // A redraw between pressing and letting go replaces the quest under the mouse, so go by
-  // name and place instead of by element.
-  const questAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('#quests-body .quest-header')?.parentElement.dataset.quest;
-  let pressed;
-  body.addEventListener('pointerdown', (e) => { pressed = questAt(e); });
-  body.addEventListener('click', (e) => {
-    const quest = questAt(e);
-    if (quest !== undefined && quest === pressed) toggle(quest);
-  });
-  body.addEventListener('keydown', (e) => {
-    if (!e.target.matches('.quest-header') || (e.key !== 'Enter' && e.key !== ' ')) return;
-    e.preventDefault();
-    toggle(e.target.parentElement.dataset.quest);
-  });
-  body.addEventListener('focusin', (e) => { focused = e.target.closest('.quest-card')?.dataset.quest ?? null; });
-  document.addEventListener('focusin', (e) => { if (!body.contains(e.target)) focused = null; });
+  // A quest you just picked is shown whole in the list.
+  let picked = null;
+  function showPicked() {
+    const list = body.querySelector('.q2-list');
+    const item = list?.querySelector('.q2-item.active');
+    const title = item?.querySelector('.q2-item-title')?.textContent;
+    if (!title || title === picked) return; // you may have scrolled away from it since
+    picked = title;
+    const box = list.getBoundingClientRect();
+    const { top, bottom } = item.getBoundingClientRect();
+    if (bottom > box.bottom) list.scrollTop += bottom - box.bottom;
+    else if (top < box.top) list.scrollTop -= box.top - top;
+  }
 
-  // The game redraws the journal with every update while it's open.
-  const observer = new MutationObserver(update);
-  update();
-  openBtn.addEventListener('click', () => { shown = 'Active'; update(); });
+  // Before the game's own click, which draws it.
+  function startOnOngoing() {
+    const { quests, availableQuests } = currentState?.player ?? {};
+    const ongoing = quests?.some((q) => q.status === 'active');
+    questListFilter = ongoing || !availableQuests?.length ? 'active' : 'uncompleted';
+  }
+
+  questListFilter = 'active';
+  openBtn.addEventListener('click', startOnOngoing, true);
+  new MutationObserver(() => { arrange(); showPicked(); }).observe(body, { childList: true }); // the game redraws it all at once
+  arrange();
 })();
 
 // ===== Buddy tab in the game's patch notes window =====
@@ -2648,7 +2809,7 @@ function confirmGrab(grab) {
       for (const [key, label] of SKILLS) {
         craftSkillTab = key;
         drawOne();
-        if (!body.querySelector('.craft-name')) { none ??= body.firstElementChild; continue; }
+        if (!body.querySelector('.craft-name, .craft-cat-hdr')) { none ??= body.firstElementChild; continue; }
         for (const header of body.querySelectorAll('.craft-cat-hdr')) {
           header.textContent = header.textContent.replace(/^(\W*)/, `$1${label}: `);
         }
@@ -2821,6 +2982,90 @@ function confirmGrab(grab) {
     e.stopPropagation();
     withdrawAll(name);
   }, true);
+})();
+
+// ===== Market buttons: BUY 5, BUY 1, X, ALL =====
+
+(function marketButtons() {
+  'use strict';
+
+  const body = document.getElementById('modal-body');
+  if (!body) return;
+
+  // On phones, only make the buttons fit: two by two within their own column.
+  const style = document.createElement('style');
+  style.textContent = `
+    @media (max-width: 600px) {
+      .buddy-market :is(th, td) { padding-left: 3px; padding-right: 3px; }
+      .buddy-market .buys { display: inline-grid; grid-template-columns: 41px 41px; gap: 3px; }
+      .buddy-market .buys .mini-btn { margin: 0; padding: 3px 0; }
+      .buddy-market .buys > :nth-last-child(3) { grid-column: 2; } /* BUY 1, also without BUY 5 */
+    }`;
+  document.head.append(style);
+
+  const send = (cmd) => document.dispatchEvent(new CustomEvent('buddy:send', { detail: cmd }));
+
+  // What's for sale changes all the time, so this looks it up again on every click.
+  const find = ({ seller, name, price }) => currentState.room.marketListings?.find((l) => l.seller === seller && l.name === name && l.price === price);
+
+  // The most you can buy right now: what's left, what fits in your bag and what you can pay for.
+  function most(wanted) {
+    const listing = find(wanted);
+    if (!listing) return { max: 0, why: `${wanted.name} from ${wanted.seller} is no longer for sale at ${wanted.price} gp.` };
+    const room = roomFor(listing.name);
+    if (!room) return { max: 0, why: `No room for ${listing.name} in your bag.` };
+    const paid = listing.price > 0 ? Math.floor(currentState.player.gold / listing.price) : Infinity;
+    if (!paid) return { max: 0, why: `You can't afford ${listing.name}.` };
+    return { max: Math.min(listing.qty, room, paid) };
+  }
+
+  function buy(wanted, amount) {
+    const { max, why } = most(wanted);
+    if (max) send(`buy ${wanted.seller} ${wanted.name} ${Math.min(amount, max)}`);
+    else buddyToasts?.show(why, 'log-line');
+  }
+
+  function askAmount(wanted) {
+    const { max, why } = most(wanted);
+    if (max) askHowMany(`Buy how many ${wanted.name} at ${wanted.price} gp each?`, 'Buy', max, (amount) => buy(wanted, amount));
+    else buddyToasts?.show(why, 'log-line');
+  }
+
+  // The game draws BUY 1, then BUY 5 from 5 up. Here it takes more than 5, as ALL does the same at 5.
+  function arrange(row) {
+    const cell = row.querySelector('.action-cell');
+    const buttons = [...cell.querySelectorAll('button')];
+    const one = buttons.find((b) => b.textContent === 'BUY 1');
+    if (!one) return; // your own
+    const [name, seller, qty, price] = [...row.cells].map((c) => c.textContent.trim());
+    const wanted = { name, seller, price: parseFloat(price) };
+    const make = (text, title, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mini-btn';
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    const five = Number(qty.slice(1)) > 5 ? buttons.find((b) => b.textContent === 'BUY 5') : null;
+    const buys = document.createElement('span');
+    buys.className = 'buys';
+    buys.append(...(five ? [five] : []), one,
+      make('X', `Buy any amount of ${name}`, () => askAmount(wanted)),
+      make('ALL', `Buy as many ${name} as you can carry and pay for`, () => buy(wanted, Infinity)));
+    cell.replaceChildren(buys);
+  }
+
+  function arrangeAll() {
+    const table = body.querySelector(':scope > .ascii-table');
+    // My Stall has tables too, with other columns.
+    if (table?.rows[0]?.cells[1]?.textContent !== 'SELLER') return;
+    table.classList.add('buddy-market');
+    for (const row of table.tBodies[0].rows) arrange(row);
+  }
+  new MutationObserver(arrangeAll).observe(body, { childList: true }); // redrawn with every update
+  arrangeAll();
 })();
 
 // ===== Full stacks in yellow, and a button to collapse stacks =====
@@ -3106,6 +3351,89 @@ function confirmGrab(grab) {
   redrawn();
 })();
 
+// ===== Time left until you can dig for relics again =====
+
+// In a sandstorm you can dig for relics, but not twice in a row: "The shifting dunes settle... wait
+// 12 seconds before excavating another Sandstorm relic." The game only says so when you try too
+// soon, so the first such answer also tells how long the whole wait is. From then on the button
+// counts down after every dig. It can still be pressed, and the answer corrects the time.
+(function digTimer() {
+  'use strict';
+
+  const roomPanel = document.getElementById('room-quick-actions');
+  const log = document.getElementById('terminal-log');
+  const original = window.sendCmd;
+  if (!roomPanel || !log || typeof original !== 'function') return;
+
+  const REPLY_MS = 3000; // the answer to a dig comes within this
+  const LONGEST_MS = 15 * 60_000; // anything over this isn't a wait
+  const TOO_SOON = /\bwait\s+(?:(\d+)\s*m(?:in(?:ute)?s?)?\b\s*(?:and\s+)?)?(?:(\d+)\s*s(?:ec(?:ond)?s?)?\b)?.*\brelics?\b/i;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    .buddy-waiting { opacity: .65; }
+    .buddy-wait { margin-left: .5em; font-variant-numeric: tabular-nums; }`;
+  document.head.append(style);
+
+  // last: when you last dug something up. until: when you can again. Kept for when the page is refreshed.
+  let { last = 0, until = 0 } = buddySettings.load().dig ?? {};
+  let attempt = null; // a dig that may still be answered: { at, before }, before: last, if it counted as a success
+  const save = () => buddySettings.save({ dig: { last, until } });
+  const learn = (ms) => { if (ms > 0 && ms < LONGEST_MS) buddySettings.save({ digWaitMs: Math.round(ms / 1000) * 1000 }); };
+
+  window.sendCmd = function sendCmd(text, ...rest) {
+    if (/^dig$/i.test(String(text).trim())) attempt = { at: Date.now() };
+    original.call(this, text, ...rest);
+  };
+
+  function readAnswer(line) {
+    const now = Date.now();
+    const [, min, sec] = line.textContent.match(TOO_SOON) ?? [];
+    if (min || sec) {
+      const left = ((Number(min) || 0) * 60 + (Number(sec) || 0)) * 1000;
+      if (attempt?.before !== undefined) last = attempt.before; // it wasn't a success after all
+      if (last) learn(now - last + left);
+      until = now + left;
+      attempt = null;
+    } else if (attempt && attempt.before === undefined && !line.classList.contains('log-warn')) {
+      if (last && attempt.at < until) learn(attempt.at - last); // sooner than expected
+      attempt.before = last;
+      last = attempt.at;
+      until = last + (buddySettings.load().digWaitMs ?? 0);
+    } else return;
+    save();
+    show();
+  }
+
+  new MutationObserver((records) => {
+    if (!attempt) return;
+    if (Date.now() - attempt.at > REPLY_MS) { attempt = null; return; }
+    for (const line of records.flatMap((r) => [...r.addedNodes])) {
+      if (attempt && line.nodeType === 1 && line.classList.contains('log-line') && !line.classList.contains('log-echo')) readAnswer(line);
+    }
+  }).observe(log, { childList: true });
+
+  // The game's button, and the copies in the quick bar and on the phone screen.
+  function show() {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    const text = left <= 0 ? '' : left < 60 ? `${left}s` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    for (const btn of document.querySelectorAll('.qa-grab')) {
+      if (!/^\W*dig relics/i.test(btn.textContent)) continue;
+      let time = btn.querySelector('.buddy-wait');
+      if (!text) { time?.remove(); btn.classList.remove('buddy-waiting'); continue; }
+      if (!time) {
+        btn.dataset.label = btn.textContent; // without the time, for the copies
+        time = document.createElement('span');
+        time.className = 'buddy-wait';
+        btn.append(time);
+        btn.classList.add('buddy-waiting');
+      }
+      if (time.textContent !== text) time.textContent = text;
+    }
+  }
+  setInterval(show, 250);
+})();
+
 // ===== Quick actions bar: use items, stop, gather, move =====
 
 const buddyQuick = (function quickActions() {
@@ -3168,6 +3496,10 @@ const buddyQuick = (function quickActions() {
     /* The notepad opens above the bar rather than over it. Once dragged, it stays where you put it. */
     #notepad-panel { bottom: var(--buddy-bar-top, 18px); max-height: calc(100dvh - var(--buddy-bar-top, 18px) - 8px); }
     #buddy-quick .here { padding: 0; color: var(--green); }
+    /* Not really disabled, as themes draw those as an empty slot: this is the same button with its
+       text faded, and itself a little. */
+    #buddy-quick button.revive[aria-disabled="true"] { opacity: .8; filter: grayscale(.5); pointer-events: none;
+      -webkit-text-fill-color: color-mix(in srgb, currentColor 50%, transparent); }
     #buddy-quick .pad button:disabled { border: 1px dashed var(--border); background: none; color: var(--border-bright); cursor: default; }`;
   document.head.append(style);
 
@@ -3207,11 +3539,8 @@ const buddyQuick = (function quickActions() {
 
   // ---- Teleport menu ----
 
-  // Items that take you somewhere. Waypoints are named after their zone, so this
-  // covers all of them: "waypoint: obsidian depths".
-  const TELEPORTS = [/^scroll of recall$/i, /^(?:scroll of )?waypoint\b/i];
   const isTeleport = (name) => TELEPORTS.some((re) => re.test(name));
-  let teleports = []; // [{ name, action, qty }]
+  let teleports = []; // [{ name, qty }]
 
   const teleportBtn = document.createElement('button');
   teleportBtn.type = 'button';
@@ -3223,7 +3552,7 @@ const buddyQuick = (function quickActions() {
     document.dispatchEvent(new CustomEvent('buddy:menu', { detail: {
       title: 'Teleport',
       above,
-      actions: teleports.map(({ name, action, qty }) => [`${label(name)} x${qty}`, () => send(`${action} ${name}`)]),
+      actions: teleports.map(({ name, qty }) => [`${label(name)} x${qty}`, () => useTeleport(name)]),
     } }));
   }
 
@@ -3275,9 +3604,9 @@ const buddyQuick = (function quickActions() {
 
   function renderItems() {
     const usable = readItems();
-    teleports = usable.filter(({ name }) => isTeleport(name)); // "scroll..." sorts before "waypoint..."
+    teleports = teleportScrolls();
     teleportBtn.disabled = !teleports.length;
-    teleportBtn.title = teleports.length ? 'Teleport with a scroll' : 'No teleport scrolls in your bag';
+    teleportBtn.title = teleports.length ? 'Teleport with a scroll' : 'You have no teleport scrolls';
     const others = usable.filter(({ name }) => !isTeleport(name));
     const now = JSON.stringify(others);
     if (now === drawnItems) return;
@@ -3296,22 +3625,29 @@ const buddyQuick = (function quickActions() {
 
   const roomPanel = document.getElementById('room-quick-actions');
 
+  const labelOf = (original) => (original.dataset.label ?? original.textContent).replace(/[[\]]/g, '').trim(); // see digTimer
+
   // key: the label without the brackets and player count, "1p"
   function readChips(room) {
-    const chips = [...roomPanel?.querySelectorAll('button') ?? []].map((original) => {
-      const label = original.textContent.replace(/[[\]]/g, '').trim();
+    // Not [BREW ELIXIRS], which only opens the crafting window.
+    const chips = [...roomPanel?.querySelectorAll('button') ?? []].filter((b) => !/BREW ELIXIRS/i.test(b.textContent)).map((original) => {
+      const label = labelOf(original);
       const [, key, players] = label.match(/^(.*?)(?: (\d+)p)?$/);
       const type = ['qa-grab', 'qa-combat', 'qa-npc'].find((c) => original.classList.contains(c)) ?? '';
       const node = room?.nodes?.find((n) => n.id === key);
       const monster = room?.monsters?.find((m) => key.endsWith(` ${m.id}`));
       return { key, players, type, level: (node ?? monster)?.level, icon: node && nodeIcon(node.name), kind: original.dataset.ctxKind, name: original.dataset.ctxName };
     });
+    // People have no button of their own, only their name in the panel on the right.
+    for (const { id, name } of room?.npcs ?? []) {
+      chips.push({ key: `npc ${id}`, type: 'qa-npc', kind: 'npc', name, label: `\u{1F4AC} ${name.toLowerCase()}` });
+    }
     // Events come and go: last, so they don't push the others around.
     return chips.sort((a, b) => (a.type === 'qa-grab') - (b.type === 'qa-grab'));
   }
 
   // label: what to call it, if not the game's own label with an icon
-  function chipButton({ key, type, level, icon, label }) {
+  function chipButton({ key, type, kind, level, icon, label }) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `chip ${type}`;
@@ -3328,8 +3664,8 @@ const buddyQuick = (function quickActions() {
     players.className = 'players';
     btn.append(players);
     // Press the game's button. It's redrawn all the time, so look it up now.
-    const original = () => [...roomPanel.querySelectorAll('button')]
-      .find((b) => b.textContent.replace(/[[\]]/g, '').trim().replace(/ \d+p$/, '') === key);
+    const original = () => (kind === 'npc' ? [...roomMeta.querySelectorAll('.npc-meta')].find((b) => key === `npc ${b.dataset.ctxId}`)
+      : [...roomPanel.querySelectorAll('button')].find((b) => labelOf(b).replace(/ \d+p$/, '') === key));
     btn.addEventListener('click', () => original()?.click());
     // The game's menu for it too: gather 5, queue next...
     btn.addEventListener('contextmenu', (e) => {
@@ -3375,11 +3711,13 @@ const buddyQuick = (function quickActions() {
     const exits = (room?.exits ?? []).map(({ dir, name }) => ({ dir, name }));
     const shops = readShops();
     // Only redraw on a change, so a button can't be replaced mid-click.
-    const now = JSON.stringify([chips.map(({ key, icon, level }) => [key, icon, level]), exits, shops.map((b) => b.id)]);
-    if (now === drawn) { showPlayers(chips); return; }
+    const revive = Boolean(room) && canRevive();
+    const now = JSON.stringify([chips.map(({ key, icon, level }) => [key, icon, level]), exits, shops.map((b) => b.id), revive]);
+    if (now === drawn) { showPlayers(chips); labelRevive(); return; }
     drawn = now;
 
     actions.replaceChildren(
+      ...(revive ? [makeButton('revive', 'revive', '\u{1F47B} resurrect')] : []),
       makeButton('stop', 'stop', 'stop'),
       makeButton('inspect', 'inspect', 'inspect'), // on its own, it's about the place
       ...chips.map(chipButton),
@@ -3393,6 +3731,7 @@ const buddyQuick = (function quickActions() {
     pad.replaceChildren(notesBtn, padButton('north', exits), teleportBtn, padButton('west', exits), here, padButton('east', exits),
       questsBtn, padButton('south', exits), mapBtn);
     showPlayers(chips);
+    labelRevive();
   }
 
   // The game redraws the room panel with every update.
@@ -3448,6 +3787,7 @@ const buddyQuick = (function quickActions() {
       #buddy-buffs button.low { --rim: #ff5a4a; box-shadow: 0 0 12px #ff5a4a; }
       #buddy-buffs span { position: relative; }
       #buddy-buffs .more { font-size: 13px; }
+      #buddy-buffs button.ghost { --rim: #b9c7ff; order: -1; box-shadow: 0 0 10px #8fa4ff; }
 
       .buddy-phone > #buddy-activity { display: flex; flex: none; order: -1; gap: 6px; }
       #buddy-activity .state { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 40px;
@@ -3477,7 +3817,7 @@ const buddyQuick = (function quickActions() {
       .buddy-phone #buddy-gold { display: inline; color: var(--amber); font-weight: 700; white-space: nowrap; }
       /* Tabs, collapse, gold and slots on one line, or two if you're that rich. */
       .buddy-phone .inv-block > .sub-title { flex-wrap: wrap; gap: 6px 8px; }
-      .buddy-phone .inv-block .tab-group { flex-wrap: nowrap; }
+      .buddy-phone .inv-block .tab-group { flex-wrap: wrap; }
       .buddy-phone .inv-block .rule-fill { min-width: 0; }
       .buddy-phone #buddy-collapse { align-self: center; margin: 0; }
       .buddy-phone #buddy-item-line { display: none; }
@@ -3491,8 +3831,29 @@ const buddyQuick = (function quickActions() {
       .buddy-phone[data-tab="play"] #buddy-play { display: flex; flex: 1; flex-wrap: wrap; align-content: flex-start; gap: 9px 16px; min-height: 0;
         overflow-y: auto; padding: 10px 10px 72px; scrollbar-width: none;
         mask-image: linear-gradient(#000 calc(100% - 70px), transparent calc(100% - 52px)); }
+      #buddy-play > .stations { flex: 1 0 100%; display: flex; margin: -8px -7px; }
+      /* The padding makes them easier to tap. */
+      #buddy-play .station { padding: 8px 7px; font-size: 15px; line-height: 18px; cursor: pointer; }
+      #buddy-play .station.missing { filter: grayscale(1); opacity: .35; } /* can still be pressed, to see the recipes */
+      #buddy-play .station:hover { opacity: 1; }
       #buddy-play > .own { flex: 1 0 100%; min-width: 0; }
       #buddy-play > .own:not(:has(> :not(.hidden))) { display: none; }
+      #app.buddy-phone > #dialogue-drawer { position: fixed; inset: auto 6px 6px; z-index: 60; max-height: 78dvh; margin: 0; box-sizing: border-box;
+        outline: 100vmax solid rgba(0, 0, 0, .5); overflow-x: hidden; overscroll-behavior: contain; } /* the outline dims the rest */
+      .buddy-phone > #dialogue-drawer { padding: 12px; border: 1px solid var(--border-bright); }
+      .buddy-phone > #dialogue-drawer.hidden { display: none; }
+      .buddy-phone > #dialogue-drawer .dlg-header .muted[style], .buddy-phone > #dialogue-drawer .dlg-opt-num { display: none; } /* about the keyboard */
+      .buddy-phone > #dialogue-drawer .dlg-speech { min-width: 0; font-size: 14px; }
+      .buddy-phone > #dialogue-drawer .dlg-opt-btn { min-height: 42px; font-size: 13.5px; }
+      .buddy-phone > #dialogue-drawer .tab-btn { min-width: 42px; min-height: 36px; }
+      .buddy-phone .mirror-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+      .buddy-phone #buddy-quick .mirror-card { padding: 10px 2px; overflow: hidden; font-size: 11px; }
+      .buddy-phone .mirror-art { font-size: 11px; }
+      .buddy-phone .scroll-row { min-height: 40px; }
+      .buddy-phone .scroll-row .scroll-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .buddy-phone .scroll-row :is(.scroll-acts, .scroll-qty) { flex: none; white-space: nowrap; }
+      .buddy-phone .scroll-acts .inv-act-btn { min-height: 32px; }
+      body:has(.buddy-phone) .q2-item { min-height: 42px; }
       #buddy-play > section { flex: 1 1 auto; max-width: 100%; min-width: 0; }
       #buddy-play > section.wide { flex-basis: 100%; }
       #buddy-play h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 5px; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 17px; }
@@ -3515,6 +3876,7 @@ const buddyQuick = (function quickActions() {
       .buddy-phone #buddy-quick button { min-height: 42px; padding: 3px 10px; font-size: 13.5px; }
       #buddy-play .count { color: var(--muted); font-size: 12px; }
       #buddy-play .grow { flex: 1 1 auto; }
+      #buddy-play .revive { flex: 1 1 100%; font-weight: 700; }
       #buddy-play .now { outline: 2px solid var(--green); outline-offset: 1px; }
       #buddy-play .buttons .qa-grab { flex: 1 1 100%; border-image: none !important; background: #ffd45c !important; color: #1a1200 !important;
         font-weight: 700; text-shadow: none !important; }
@@ -3618,7 +3980,8 @@ const buddyQuick = (function quickActions() {
 
   const play = make('div', { id: 'buddy-play' });
   const own = make('div', { className: 'own' }); // the garden's, well's and world event's panels
-  play.append(own);
+  const stations = make('div', { className: 'stations' }); // what you can craft here
+  play.append(stations, own);
 
   const teleport = button('teleport', '', () => buddyQuick.openTeleports(teleport));
   const questsBtn = button('quests', 'Quests', () => press('open-quests-btn'));
@@ -3657,18 +4020,28 @@ const buddyQuick = (function quickActions() {
     [/glyph|focus/i, '\u{1F52E}'], [/elixir|tonic|draught/i, '\u2697\uFE0F'], [/luck|fortune/i, '\u{1F340}'], [/aegis|def|ward/i, '\u{1F6E1}\uFE0F']];
   const LOW_SEC = 60;
   const MAX_BUFFS = 5;
+  const GHOST_SEC = 600;
   const longest = new Map(); // buff id -> the most time it had, as the game only says what's left
 
   function drawBuffs(list) {
     const timed = list.filter((b) => b.remSec > 0);
+    const debuff = ghostDebuff();
     for (const id of longest.keys()) if (!timed.some((b) => b.id === id)) longest.delete(id);
-    for (const { id, remSec } of timed) longest.set(id, Math.max(longest.get(id) ?? 0, remSec));
+    for (const { id, remSec } of timed) longest.set(id, Math.max(longest.get(id) ?? (id === debuff?.id ? GHOST_SEC : 0), remSec));
     // More than fit: those that end first.
-    const shown = timed.length > MAX_BUFFS ? [...timed].sort((a, b) => a.remSec - b.remSec).slice(0, MAX_BUFFS - 1) : timed;
-    const key = JSON.stringify([shown.map((b) => [b.id, b.label.replace(/\d+:\d\d/g, '')]), timed.length]);
+    const ghost = isGhost() && !timed.includes(debuff);
+    const most = MAX_BUFFS - (ghost ? 1 : 0);
+    const shown = timed.length > most ? [...timed].sort((a, b) => (b === debuff) - (a === debuff) || a.remSec - b.remSec).slice(0, most - 1) : timed;
+    const key = JSON.stringify([ghost, debuff?.id, shown.map((b) => [b.id, b.label.replace(/\d+:\d\d/g, '')]), timed.length]);
     if (buffs.dataset.key !== key) { // kept otherwise, so a tap can't miss
       buffs.dataset.key = key;
+      const ghostButton = () => {
+        const btn = button('ghost', make('span', {}, '\u{1F47B}'), () => buddyToasts?.show(ghostTip(), 'log-line')); // no hovering on a phone
+        btn.setAttribute('aria-label', 'Ghost');
+        return btn;
+      };
       buffs.replaceChildren(...shown.map(({ id, label }) => {
+        if (id === debuff?.id) return ghostButton();
         const btn = button('', make('span', {}, BUFF_ICONS.find(([re]) => re.test(`${id} ${label}`))?.[1] ?? '\u2726'),
           () => document.dispatchEvent(new CustomEvent('buddy:buff', { detail: { id, above: btn } })));
         btn.title = label;
@@ -3680,10 +4053,15 @@ const buddyQuick = (function quickActions() {
         rest.style.setProperty('--left', '0%');
         buffs.append(rest);
       }
+      if (ghost) {
+        const btn = ghostButton();
+        btn.style.setProperty('--left', '100%');
+        buffs.append(btn);
+      }
     }
     shown.forEach(({ id, remSec }, i) => {
       buffs.children[i].style.setProperty('--left', `${(remSec / longest.get(id)) * 100}%`);
-      buffs.children[i].classList.toggle('low', remSec < LOW_SEC);
+      buffs.children[i].classList.toggle('low', remSec < LOW_SEC && id !== debuff?.id);
     });
   }
 
@@ -3807,18 +4185,20 @@ const buddyQuick = (function quickActions() {
   // [name, buttons, what they depend on], in order. Those with no buttons are left out.
   function categories(player, room) {
     // Crafting has its own tab, and being bound here is said next to the place's name. "Bind recall" stays.
-    const chips = buddyQuick.readChips(room).filter((c) => !isBound(c) && !/^craft$/i.test(c.key));
-    const chipKey = ({ key, level: lv }) => [key, lv];
+    const chips = buddyQuick.readChips(room).filter((c) => !isBound(c) && !/^(craft|kiln\b.*)$/i.test(c.key));
+    const iconOf = ({ kind, icon }) => (kind === 'monster' ? skillIcon('combat') : icon); // the others come a moment later, see nodeIcon
+    const chipKey = (chip) => [chip.key, chip.level, iconOf(chip)];
     const chipsOf = (matches, className = '') => {
       const some = chips.filter(matches);
       return [() => some.map((chip) => {
-        const btn = buddyQuick.chipButton({ ...chip, icon: null, label: chip.kind === 'npc' ? chip.name : plain(chip.key) });
+        const label = chip.kind === 'npc' ? chip.name : plain(chip.key);
+        const btn = buddyQuick.chipButton({ ...chip, label: iconOf(chip) ? `${iconOf(chip)} ${label}` : label });
         if (className) btn.classList.add(className);
         return btn;
       }), some.map(chipKey)];
     };
     const isEvent = (c) => c.type === 'qa-grab';
-    const isPerson = (c) => c.kind === 'npc' || /^barter$/i.test(c.key);
+    const isPerson = (c) => c.kind === 'npc';
     const shops = buddyQuick.readShops().sort((a, b) => shopRank(a) - shopRank(b));
     const [places, placeKeys] = chipsOf((c) => !isEvent(c) && !isPerson(c) && !['node', 'monster'].includes(c.kind));
 
@@ -3851,7 +4231,9 @@ const buddyQuick = (function quickActions() {
       })), some];
     };
 
+    const dead = canRevive() ? ['revive'] : [];
     return [
+      ['Ghost', () => [button('revive', '\u{1F47B} Resurrect', () => send('revive'))], dead],
       ['Event', ...chipsOf(isEvent)],
       ['Gather', ...chipsOf((c) => c.kind === 'node', 'grow')],
       ['Fight', ...chipsOf((c) => c.kind === 'monster', 'grow')],
@@ -3860,7 +4242,7 @@ const buddyQuick = (function quickActions() {
         btn.textContent = capital(buddyQuick.shopLabel(shop));
         if (shop.id === 'open-bank-btn') btn.prepend('\u{1F3E6} ');
         return btn;
-      }), ...places(), button('inspect', 'Inspect', () => send('inspect'))], [...shops.map((shop) => shop.id), ...placeKeys, 'inspect']],
+      }), ...places(), button('inspect', '\u{1F50D} Inspect', () => send('inspect'))], [...shops.map((shop) => shop.id), ...placeKeys, 'inspect']],
       ['People', people, [...peopleKeys, ...(crowd ? ['players'] : [])]], // their button is on the divider
       ['Exits', () => exits.map(({ dir, name }) => button('exit', `${capital(dir)}: ${name}`, () => send(`go ${dir}`))), exits],
       ['Food', ...itemsOf('Food')],
@@ -3874,10 +4256,36 @@ const buddyQuick = (function quickActions() {
     ].filter(([, , key]) => key.length);
   }
 
+  // [icon, name, what it's for, tab of the crafting window, whether it's here, only shown when it is],
+  // by the rules of that window.
+  function drawStations(room) {
+    const has = (feature) => Boolean(room.features?.includes(feature));
+    const all = [
+      ['\u2692\uFE0F', 'Anvil', 'smelt and smith', 'mining_smithing', has('anvil')],
+      ['\u{1F525}', 'Hearth', 'cook', 'fishing', Boolean(room.hasFire || room.campfireActive || has('fire'))],
+      ['\u2697\uFE0F', 'Alembic', 'brew elixirs', 'alchemy', has('alembic')],
+      ['\u{1F3FA}', 'Kiln', 'smelt and smith faster', 'mining_smithing', has('kiln'), true],
+      ['\u{1F3FA}', 'Crucible', 'smelt and smith faster', 'mining_smithing', has('solar_crucible'), true],
+    ].filter(([, , , , here, onlyHere]) => here || !onlyHere);
+    const key = JSON.stringify(all);
+    if (stations.dataset.key === key) return;
+    stations.dataset.key = key;
+    stations.replaceChildren(...all.map(([icon, name, use, skill, here]) => {
+      // Not a <button>, as they mostly tell what the place has.
+      const el = make('span', { className: here ? 'station' : 'station missing', role: 'button', tabIndex: 0 }, icon);
+      el.title = here ? `${name}: ${use} here` : `No ${name.toLowerCase()} here to ${use}`;
+      el.setAttribute('aria-label', el.title);
+      el.addEventListener('click', () => window.openCraftModal?.(skill));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.click(); });
+      return el;
+    }));
+  }
+
   const sections = new Map(); // name -> { el, key }
 
   // Only what changed is redrawn, so a button can't be replaced while you tap it.
   function drawPlay(player, room) {
+    drawStations(room);
     const now = categories(player, room);
     for (const [name, { el }] of sections) {
       if (now.some(([other]) => other === name)) continue;
@@ -3889,7 +4297,7 @@ const buddyQuick = (function quickActions() {
       const key = JSON.stringify(dependsOn);
       let section = sections.get(name);
       if (!section) {
-        section = { el: make('section', { className: ['Event', 'People'].includes(name) ? 'wide' : '' }, make('h2', {}, name), make('div', { className: 'buttons' })), key: null };
+        section = { el: make('section', { className: ['Ghost', 'Event', 'People'].includes(name) ? 'wide' : '' }, make('h2', {}, name), make('div', { className: 'buttons' })), key: null };
         section.el.dataset.name = name; // for themes
         if (name === 'People') section.el.firstChild.append(crowdLink);
         sections.set(name, section);
@@ -3906,6 +4314,7 @@ const buddyQuick = (function quickActions() {
     crowdLink.classList.toggle('hidden', !crowd);
     drawCrowd();
     buddyQuick.showPlayers(buddyQuick.readChips(room), play);
+    labelRevive();
     // Lights up what you're gathering or fighting.
     const text = (player.activity ?? '').toLowerCase();
     const busy = [...room.nodes ?? [], ...room.monsters ?? []].find(({ id, name }) => (name && text.includes(name.toLowerCase()))
@@ -3918,7 +4327,7 @@ const buddyQuick = (function quickActions() {
   // ---- The console: your last command, and the latest messages ----
 
   // Commands that answer with something to read, which gets a notification as well.
-  const ASKS = /^(talk|inspect|analy[sz]e|examine|look|barter|browse|market|price|hand in|quests?|who|help|stats)\b/i;
+  const ASKS = /^(talk|inspect|analy[sz]e|examine|look|barter|browse|market|price|hand in|quests?|who|help|stats|revive)\b/i;
   const ANSWER_MS = 2500; // to wait for one
   const SETTLE_MS = 150; // it comes all at once, so after this much quiet that was it
   const MAX_MESSAGES = 4; // up to three to read, and the one on its way out
@@ -3952,6 +4361,7 @@ const buddyQuick = (function quickActions() {
     clearTimeout(timer);
     answer = null;
     if (!list.length || app.dataset.tab === 'log' || consoleOpen()) return; // you're reading it there
+    if (/^talk\b/i.test(cmd) && document.querySelector('#dialogue-drawer:not(.hidden)')) return; // it's all in there
     if (!isLong(list)) {
       for (const { text, className } of list) buddyToasts?.show(text.trim(), className);
       return;
@@ -4075,27 +4485,33 @@ const buddyQuick = (function quickActions() {
   }
   seen?.addEventListener('resize', fitKeyboard);
 
-  // ---- The map: closes once you're on your way, and offers a scroll where one goes ----
+  // ---- The map: closes once you're on your way, and can offer a scroll where one goes ----
 
   const atlas = document.getElementById('atlas-canvas');
+  function closeMap() { // only on phones, as it doesn't cover everything elsewhere
+    if (!on) return;
+    press('atlas-close-btn');
+    openTab('play');
+  }
+  document.addEventListener('buddy:left-by-map', closeMap);
   let pressedAt = null;
-  atlas?.addEventListener('pointerdown', (e) => { pressedAt = [e.clientX, e.clientY]; }, true);
-  atlas?.addEventListener('click', (e) => {
-    const pin = e.target.closest('.wmap-pin');
-    if (!smallScreen.matches || !pin) return;
+  // Both the big map and the small one beside the terminal.
+  document.addEventListener('pointerdown', (e) => { pressedAt = [e.clientX, e.clientY]; }, true);
+  document.addEventListener('click', (e) => {
+    const pin = e.target.closest?.('.wmap-pin[data-tid]');
+    if (!pin) return;
     if (pressedAt && Math.hypot(e.clientX - pressedAt[0], e.clientY - pressedAt[1]) > 5) return; // you moved the map
-    const closeMap = () => { press('atlas-close-btn'); openTab('play'); };
     const go = pin.dataset.go;
     const tile = currentState.room.worldAtlas?.tiles?.find((t) => t.id === pin.dataset.tid);
     const scrolls = tile?.visited && !tile.current ? teleportsTo(tile.name) : [];
-    if (!scrolls.length) {
+    if (!scrolls.length || (go && settingValue('clickTravels'))) {
       if (go) setTimeout(closeMap); // the game sends you there first
       return;
     }
     e.stopPropagation();
     document.dispatchEvent(new CustomEvent('buddy:menu', { detail: { title: tile.name, above: pin, actions: [
       ...(go ? [['Travel here', () => { send(go); closeMap(); }]] : []),
-      ...scrolls.map(({ name, kind, qty }) => [`Teleport (${kind} x${qty})`, () => { send(`use ${name}`); closeMap(); }]),
+      ...scrolls.map(({ name, kind, qty }) => [`Teleport (${kind} x${qty})`, () => { useTeleport(name); closeMap(); }]),
     ] } }));
   }, true);
 
@@ -4125,7 +4541,7 @@ const buddyQuick = (function quickActions() {
     drawBuffs(player.buffs ?? []);
     drawActivity(player, room);
     drawPlay(player, room);
-    const scrolls = buddyQuick.readItems().filter(({ name }) => buddyQuick.isTeleport(name)).reduce((sum, { qty }) => sum + qty, 0);
+    const scrolls = teleportScrolls().reduce((sum, { qty }) => sum + qty, 0);
     setText(teleport, scrolls ? `Teleport ${scrolls}` : 'Teleport');
     teleport.disabled = !scrolls;
     const quests = (player.quests ?? []).filter((q) => q.status === 'active').length;
@@ -4150,6 +4566,11 @@ const buddyQuick = (function quickActions() {
     homes.delete(el);
   }
 
+  // Talking to someone: a sheet over the bottom of the screen, on any tab.
+  const talk = document.getElementById('dialogue-drawer');
+  // The game puts the cursor in the command box after each choice, which would bring up the keyboard.
+  talk?.addEventListener('click', () => { if (on) document.activeElement?.blur(); });
+
   function setLayout() {
     if (smallScreen.matches === on) return;
     on = !on;
@@ -4158,6 +4579,7 @@ const buddyQuick = (function quickActions() {
       move(vitals, (el) => vitalsBox.prepend(el));
       move(document.getElementById('buddy-collapse'), (el) => document.querySelector('.inv-block .tab-group')?.after(el));
       // The event banner, and the boxes some rooms have between the terminal's title and its log.
+      move(talk, (el) => app.append(el));
       const boxes = document.querySelectorAll('#world-event-banner, .col-center > div:not(.panel-header, .terminal-log, [id^="buddy"], [class^="buddy"])');
       for (const box of boxes) move(box, (el) => own.append(el));
       update();

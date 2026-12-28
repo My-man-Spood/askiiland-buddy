@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.12.1
+// @version      0.13.0
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -29,6 +29,14 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.13.0',
+      date: '2026-12-27',
+      title: 'Side Quests',
+      changes: [
+        'All themes now cover what is new in the game\'s v0.6: conversations, the quest log, quest puzzles, and the bag\'s quest and scroll tabs.',
+      ],
+    },
     {
       version: '0.12.1',
       date: '2026-12-27',
@@ -188,7 +196,7 @@
     const center = document.querySelector('.col-center');
     if (!center) return () => {};
     const usual = '.panel-header, .terminal-log, form, [id^="buddy"], [class^="buddy"], #world-event-banner';
-    const mark = () => document.querySelectorAll('.col-center > *, #buddy-play > .own > *').forEach((el) => {
+    const mark = () => document.querySelectorAll('.col-center > *, #buddy-play > .own > *, #dialogue-drawer').forEach((el) => {
       if (!el.matches(usual)) el.setAttribute('data-askii-room', '');
     });
     mark();
@@ -355,7 +363,7 @@
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #d6bd80; outline-offset: 1px; }
 
       /* Room boxes: an altar, a dark slab with a gold edge and embers under it */
-      [data-askii-room] { --room-title: #e6c77e; --room-label: #c08a5a; --room-line: rgba(190, 140, 80, .3); --room-card: rgba(0, 0, 0, .38); --room-ready: #f0b13c;
+      [data-askii-room] { --room-solid: #1b1412; --room-title: #e6c77e; --room-label: #c08a5a; --room-line: rgba(190, 140, 80, .3); --room-card: rgba(0, 0, 0, .38); --room-ready: #f0b13c;
         border: 1px solid #8c6d38; background: radial-gradient(ellipse 75% 85% at 50% 112%, rgba(214, 62, 20, .5), rgba(140, 26, 12, .22) 50%, transparent 78%), linear-gradient(rgba(16, 9, 8, .5), rgba(20, 8, 6, .5)), var(--rock-dark) #1b1412;
         box-shadow: inset 0 0 0 3px #0a0706, inset 0 0 0 4px #4d3b20, inset 0 0 30px #000, 0 2px 10px #000; }
       [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #ffd97a !important; }
@@ -641,7 +649,7 @@
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #dfe3e4; outline-offset: 1px; }
 
       /* Room boxes: cold light on ice, between two silver lines */
-      [data-askii-room] { --room-title: #fff; --room-label: #9fc3dc; --room-line: rgba(170, 200, 220, .26); --room-card: rgba(4, 10, 16, .42); --room-ready: #e9f4fb;
+      [data-askii-room] { --room-solid: #131d26; --room-title: #fff; --room-label: #9fc3dc; --room-line: rgba(170, 200, 220, .26); --room-card: rgba(4, 10, 16, .42); --room-ready: #e9f4fb;
         background: linear-gradient(90deg, transparent, #cfe0ea 25% 75%, transparent) top / 100% 1px no-repeat,
           linear-gradient(90deg, transparent, #cfe0ea 25% 75%, transparent) bottom / 100% 1px no-repeat,
           linear-gradient(90deg, transparent, rgba(92, 142, 176, .4) 10% 90%, transparent); }
@@ -893,7 +901,7 @@
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #5ef6ff; outline-offset: 1px; }
 
       /* Room boxes: a cyan terminal under a strip of warning tape */
-      [data-askii-room] { --room-title: #fcee0a; --room-label: #5ef6ff; --room-line: rgba(94, 246, 255, .28); --room-card: rgba(2, 16, 22, .6); --room-ready: #fcee0a; --muted: #8fb9c0;
+      [data-askii-room] { --room-solid: #061c25; --room-title: #fcee0a; --room-label: #5ef6ff; --room-line: rgba(94, 246, 255, .28); --room-card: rgba(2, 16, 22, .6); --room-ready: #fcee0a; --muted: #8fb9c0;
         padding-top: 18px; border: 1px solid transparent; border-image: ${plate('#5ef6ff', 'rgba(8,36,46,.9)')} 24 fill / 14px stretch; }
       .buddy-phone [data-askii-room] { padding-top: 18px; }
       [data-askii-room]::before { content: ""; position: absolute; left: 1px; right: 1px; top: 1px; height: 6px; background: repeating-linear-gradient(-45deg, #fcee0a 0 8px, #14100a 0 16px); pointer-events: none; }
@@ -1156,7 +1164,7 @@
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #fff; outline-offset: 0; }
 
       /* Room boxes: darkened dirt, like the game's old menus */
-      [data-askii-room] { --text: #fff; --muted: #c9b8a6; --room-label: #e0b98c; --room-line: rgba(255, 226, 190, .2); --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --room-title: #ffd83d; --room-card: rgba(0, 0, 0, .35); --room-ready: #80ff20;
+      [data-askii-room] { --room-solid: #79553a; --text: #fff; --muted: #c9b8a6; --room-label: #e0b98c; --room-line: rgba(255, 226, 190, .2); --green: #80ff20; --amber: #ffd83d; --cyan: #55ffff; --room-title: #ffd83d; --room-card: rgba(0, 0, 0, .35); --room-ready: #80ff20;
         border: 2px solid #000; background: linear-gradient(rgba(0, 0, 0, .62), rgba(0, 0, 0, .62)), var(--dirt) #79553a; box-shadow: inset 2px 2px 0 #6b4d36, inset -2px -2px 0 #17100a; }
       [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #ffff80; }
       /* end */
@@ -1464,7 +1472,7 @@
       button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid #a89e74; outline-offset: 0; }
 
       /* Room boxes: golden light falling into the smoke, as at a place to rest */
-      [data-askii-room] { --room-title: #e8d5a0; --room-label: #b9a26c; --room-line: rgba(196, 170, 100, .24); --room-card: rgba(10, 9, 5, .4); --room-ready: #e8cf86;
+      [data-askii-room] { --room-solid: #14120b; --room-title: #e8d5a0; --room-label: #b9a26c; --room-line: rgba(196, 170, 100, .24); --room-card: rgba(10, 9, 5, .4); --room-ready: #e8cf86;
         padding-top: 14px; background: ${goldFlecks} 0 4px no-repeat,
           linear-gradient(90deg, transparent, #d9bd74 50%, transparent) top / 100% 1px no-repeat, linear-gradient(90deg, transparent, rgba(190, 165, 100, .5) 50%, transparent) bottom / 100% 1px no-repeat,
           radial-gradient(ellipse 60% 100% at 50% 0, rgba(222, 184, 92, .34), rgba(150, 120, 56, .13) 55%, transparent), linear-gradient(90deg, transparent, rgba(52, 44, 24, .75) 12% 88%, transparent); }
@@ -1821,6 +1829,7 @@
         padding: 6px; border: 6px solid transparent; border-image: ${ringFrame(['#5b2607', ['#f0922a', '#b4540c'], '#7c3208'], '#ffefcf')} 6 fill / 6px stretch; }
       .buddy-phone [data-askii-room] { padding: 5px; }
       [data-askii-room] [class$="-title"] { font-family: var(--farm); }
+      [data-askii-room] > :first-child :is(.muted, .price-cell, .dlg-badge) { color: #ffd9a0; }
       [data-askii-room] > :first-child { margin: -6px -6px 8px; padding: 7px 10px; border: 0; color: #ffe0a8;
         background: linear-gradient(#d47a2a 0 2px, transparent 0 calc(100% - 3px), #7c3208 0), repeating-linear-gradient(#a34e14 0 11px, #8d400e 0 13px); }
       [data-askii-room] > :not(:first-child) { margin-inline: 6px; }
@@ -1985,7 +1994,7 @@
     current = THEMES.find((theme) => theme.id === id) ?? null;
     root.toggleAttribute('data-askii-theme', Boolean(current));
     // :not(#_) matches everything, and lends the selector the weight of an id.
-    style.textContent = current ? `${current.fonts ?? ''}\n${textFont(current)}\n:root[data-askii-theme]:not(#_) {${ROOM_CSS}${current.css}${CONSOLE_CSS}}` : '';
+    style.textContent = current ? `${current.fonts ?? ''}\n${textFont(current)}\n:root[data-askii-theme]:not(#_) {${ROOM_CSS}${QUEST_CSS}${current.css}${CONSOLE_CSS}}` : '';
     showConsoleFont();
     if (document.readyState !== 'loading') start();
   }
@@ -2019,6 +2028,18 @@
       [data-askii-room] :is(.garden-plot, .garden-auto-box, .garden-upg-card, .hopper-chip, .upg-cost-chip) { border: 1px solid var(--room-line); background: var(--room-card); }
       [data-askii-room] :is(.is-ready, .is-next, .is-upgrade) { border-color: var(--room-ready); }
       [data-askii-room] :is(.is-ready .garden-plot-art, .upg-badge) { color: var(--room-ready); }
+      [data-askii-room] :is(.beam-on, .voyage-leg.done) { color: var(--green); }
+      [data-askii-room] :is(.voyage-leg.active, .price-cell, .dlg-badge) { color: var(--amber); }
+      [data-askii-room] :is(.voyage-leg.done, .voyage-leg.active) { border-color: currentColor; }
+      [data-askii-room] .beam-off { color: var(--muted); }
+      [data-askii-room] :is(.mirror-focus-banner, .mirror-art, .dlg-portrait) { font-family: "JetBrains Mono", "Courier New", monospace; }
+      [data-askii-room] .mirror-card :is(.mirror-name, .mirror-art, .mirror-state) { color: inherit; text-shadow: none; }
+      [data-askii-room] .mirror-card.aligned .mirror-state { color: var(--green); }
+      [data-askii-room] .dlg-opt-btn { justify-content: flex-start; text-align: left; }
+      [data-askii-room] .dlg-opt-btn .dlg-opt-num { color: inherit; opacity: .7; }
+      [data-askii-room] .dlg-opt-btn.tag-action { color: var(--amber); }
+      [data-askii-room] .dlg-opt-btn.tag-service { color: var(--cyan); }
+      .buddy-phone > [data-askii-room] { background-color: var(--room-solid, transparent); }
       [data-askii-room] button { padding: 4px 10px; font-size: 13px; line-height: 1.25; }
       [data-askii-room] :is(.well-chips, .garden-tabs, .garden-plot-actions, .garden-prio-pills, .garden-upg-btns) { gap: 6px; }
       [data-askii-room] .well-clean-rows { gap: 6px; }
@@ -2028,6 +2049,21 @@
       .buddy-phone [data-askii-room] .well-line { flex-wrap: wrap; gap: 0 8px; }
       .buddy-phone [data-askii-room] .well-k { flex: 0 0 100%; }
       .buddy-phone [data-askii-room] .garden-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }`;
+
+  // The quest log and the bag's quest and scroll tabs: the game's own fixed colours, by the theme's instead.
+  const QUEST_CSS = `
+      :is(.q2-item, .q2-act-card, .q2-avail-card) { border-color: color-mix(in srgb, currentColor 28%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); }
+      .q2-item:hover { background: color-mix(in srgb, currentColor 11%, transparent); }
+      .q2-item { color: var(--text); }
+      .q2-item.active { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent); }
+      :is(.q2-list, .q2-act-hdr, .q2-dossier-hdr, .q2-log-entry, .quest-qp-bar, .key-bag-row, .scroll-row, .scrolls-bar) { border-color: color-mix(in srgb, currentColor 22%, transparent); }
+      :is(.q2-step-row, .q2-log-entry) { color: var(--text); }
+      :is(.q2-step-row.done, .q2-dossier-sub, .q2-item-meta, .q2-sub-pill, .key-bag-desc) { color: var(--muted); }
+      :is(.q2-act-hdr, .q2-step-box, .q2-qp-pill, .q2-prog-pill, .key-bag-title, .qp-chip.unlocked) { color: var(--amber); }
+      :is(.act-done .q2-act-hdr, .done > .q2-step-box, .q2-prog-pill.done, .q2-sub-pill.done, .q2-req-chip, .q2-log-num) { color: var(--green); }
+      .q2-req-chip.miss { color: var(--red); }
+      :is(.q2-qp-pill, .q2-prog-pill, .q2-sub-pill, .q2-req-chip, .qp-chip) { border-color: color-mix(in srgb, currentColor 50%, transparent); background: color-mix(in srgb, currentColor 7%, transparent); }
+      .scroll-name { color: var(--text); }`;
 
   const CONSOLE_CSS = `
       .terminal-log, .chat-log, .cmd-bar input, #buddy-console, #buddy-console .lines p, #buddy-answer p { font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace; }
