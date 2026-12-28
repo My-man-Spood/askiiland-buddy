@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.12.0
+// @version      0.12.1
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -29,6 +29,17 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.12.1',
+      date: '2026-12-27',
+      title: 'Pick One',
+      changes: [
+        'Valley: the option you point at in menus is now dark wood with light letters, so it stands out from the paper.',
+        'Valley: glyphs are white again, with a thin brown edge to keep them readable.',
+        'Valley: surges, level-ups and clues are written in a dark purple, as the pale one was hard to read.',
+        'Valley: the health bar fills its whole case when you are at full health.',
+      ],
+    },
     {
       version: '0.12.0',
       date: '2026-12-27',
@@ -1755,7 +1766,7 @@
     fonts: `@font-face { font-family: AskiiFarm; src: url("${FARM_FONT}") format("woff2"); font-weight: 100 900; }`,
     css: `
       --bg: #fdc886; --panel: #fdc886; --border: #d9a05c; --border-bright: #b5713a;
-      --text: #4a2210; --muted: #7a4418; --green: #20610f; --amber: #8f3f00; --cyan: #0d566e; --red: #a01c12;
+      --text: #4a2210; --muted: #7a4418; --green: #20610f; --amber: #8f3f00; --cyan: #0d566e; --red: #a01c12; --purple: #7427a8;
       --farm: AskiiFarm, "Trebuchet MS", sans-serif;
       --farm-text: AskiiText, "Trebuchet MS", sans-serif;
       --grid: "JetBrains Mono", "Courier New", monospace;
@@ -1820,9 +1831,11 @@
       .vitals-bar { flex: none; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 4px 10px; padding: 7px 12px; border: 0; background: none; }
       .vitals-bar::after { content: ""; order: 1; flex: 0 0 100%; }
       #player-hp { position: relative; flex: none; box-sizing: border-box; height: 66px; padding: 2px 0 0 34px; color: #5a230d; white-space: nowrap; font: 400 17px/22px var(--farm); }
-      #player-hp::before { content: "H"; position: absolute; left: 0; top: 0; box-sizing: border-box; width: 26px; height: 66px; color: #5a230d; text-align: center; font: 400 14px/25px var(--farm);
+      #player-hp::before { content: ""; position: absolute; left: 0; top: 0; box-sizing: border-box; width: 26px; height: 66px;
         border: 0 solid transparent; border-image: ${ringFrame(['#5b2607', ['#f0922a', '#c9641a'], '#7c3208'], '#e2a868')} 6 fill / 6px stretch; border-width: 1px; }
-      #player-hp::after { content: ""; position: absolute; left: 6px; bottom: 6px; width: 14px; height: calc(36px * var(--share, 1)); background: linear-gradient(90deg, rgba(255, 255, 255, .45) 4px, transparent 0 10px, rgba(0, 0, 0, .16) 0), hsl(calc(var(--share, 1) * 105) 78% 44%); }
+      /* As tall as the inside of the case, with the letter on top of the fill */
+      #player-hp::after { --fill: 100% calc(100% * var(--share, 1)) no-repeat; content: "H"; position: absolute; left: 6px; top: 6px; width: 14px; height: 54px; color: #4a1c08; text-align: center; font: 400 14px/15px var(--farm);
+        background: linear-gradient(90deg, rgba(255, 255, 255, .45) 4px, transparent 0 10px, rgba(0, 0, 0, .16) 0) bottom / var(--fill), linear-gradient(hsl(calc(var(--share, 1) * 105) 78% 44%) 0 100%) bottom / var(--fill); }
       .vitals-sep { visibility: hidden; width: 0; font-size: 0; margin: 0 -10px 0 0; }
       #player-gold { flex: none; padding: 5px 9px 5px 27px; color: #7d0f0a; font: 400 15px/18px var(--farm); border: 0; background: ${coin} 7px center / 16px no-repeat, #ffdca6; box-shadow: 0 0 0 2px #b5713a, inset 0 2px 0 #e8c48c; }
       .cold-pill { order: 2; margin: 0; }
@@ -1867,7 +1880,7 @@
       .log-line.log-unread { background: #ffe2a0; }
       .axp-rate { color: #20610f !important; }
       .buddy-zone.can-teleport { color: #7a2fb8; }
-      .log-system { color: #6b6a3a; }
+      .log-system { color: #565520; }
       .online-name.is-ghost { color: #6a4fb0; }
       .mat-chip.ok { color: #22691a; background: #dff0b8; }
       .mat-chip.miss { color: #a3261a; background: #ffd9c0; }
@@ -1882,22 +1895,25 @@
       [style*="rgb(255, 138, 196)"] { color: #b02a72 !important; }
       [style*="rgb(208, 162, 247)"] { color: #7a35b0 !important; }
       [style*="rgb(95, 227, 240)"] { color: #0d6a7c !important; }
-      [style*="color: rgb(255, 255, 255)"] { color: #5c5c70 !important; }
+      /* Glyphs: white, with a thin brown edge */
+      [style*="color: rgb(255, 255, 255)"] { color: #fff !important; letter-spacing: .5px;
+        text-shadow: 1px 0 0 #7a4420, -1px 0 0 #7a4420, 0 1px 0 #7a4420, 0 -1px 0 #7a4420, 1px 1px 0 #7a4420, -1px 1px 0 #7a4420, 1px -1px 0 #7a4420, -1px -1px 0 #7a4420 !important; }
       [style*="rgb(127, 168, 255)"] { color: #2a4fb0 !important; }
       [style*="rgb(240, 190, 142)"], .bank-row-v2.cat-ore .bank-item-name { color: #984812 !important; }
       [style*="rgb(178, 236, 192)"], .bank-row-v2.cat-wood_fish .bank-item-name { color: #27702f !important; }
       [style*="rgb(150, 240, 216)"], .bank-row-v2.cat-alch .bank-item-name { color: #0f6a58 !important; }
 
       /* The map stays dark, as it's drawn for it */
-      .world-map-wrap, .world-map-viewport, .atlas-hover-card, .wmap-pin { --text: #f6ead2; --muted: #c9b48e; --green: #9be07a; --amber: #ffd23e; --cyan: #9be0ee; --red: #ff9a86; --border: #6b4526; --border-bright: #a8743c; color: #f6ead2; }
+      .world-map-wrap, .world-map-viewport, .atlas-hover-card, .wmap-pin { --text: #f6ead2; --muted: #c9b48e; --green: #9be07a; --amber: #ffd23e; --cyan: #9be0ee; --red: #ff9a86; --purple: #d0a2f7; --border: #6b4526; --border-bright: #a8743c; color: #f6ead2; }
       .wmap-route-line { stroke: #ffd23e; }
 
       /* Buddy's menu, dialogs and bar, whose colours are fixed */
       .actx, .actx-sub, .ctx-menu, .ctx-menu .actx-sub, .buddy-confirm, .guide-tooltip { border: 8px solid transparent; border-image: var(--wood) 12 fill / 12px stretch; border-radius: 0; background: none; color: var(--text); box-shadow: none; font-family: var(--farm-text); }
       .guide-tooltip-line { color: #4a2210; }
       .actx-title, .ctx-hdr { color: #7a3312; font-family: var(--farm); font-size: 15.5px; font-weight: 400; border-color: #d9954e; }
-      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-menu .actx-row.open > button, .ctx-item:not(:disabled):hover { background: #ffc873; color: #4a2210; }
-      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #b08a5e; }
+      .actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-menu .actx-row.open > button, .ctx-item:not(:disabled):hover { background: linear-gradient(#d47a2a 0 2px, transparent 0 calc(100% - 2px), #7c3208 0), #a34e14; color: #fff0d0; }
+      :is(.actx button:not(:disabled):hover, .actx button:focus, .actx-row.open > button, .ctx-item:not(:disabled):hover) * { color: inherit !important; }
+      .actx button:disabled, .ctx-menu .ctx-item:disabled { color: #a06a36; }
       .buddy-confirm label { color: var(--muted); }
       .buddy-confirm .yes { color: #b3261a; }
       .buddy-amount .yes { color: #2b7318; }
