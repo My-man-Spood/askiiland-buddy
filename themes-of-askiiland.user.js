@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Themes of Askiiland
 // @namespace    themes-of-askiiland
-// @version      0.13.0
+// @version      0.13.1
 // @description  Themes for Askiiland's UI. Works on its own or alongside askiiland-buddy
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/themes-of-askiiland.user.js
@@ -29,6 +29,15 @@
 
   // Newest first. The top version must match @version above.
   const NOTES = [
+    {
+      version: '0.13.1',
+      date: '2026-12-27',
+      title: 'Plain Speaking',
+      changes: [
+        'Catacomb: what people say, and your answers, are in a book font instead of carved capitals.',
+        'Conversations have the same frame as the other windows, in every theme.',
+      ],
+    },
     {
       version: '0.13.0',
       date: '2026-12-27',
@@ -197,7 +206,8 @@
     if (!center) return () => {};
     const usual = '.panel-header, .terminal-log, form, [id^="buddy"], [class^="buddy"], #world-event-banner';
     const mark = () => document.querySelectorAll('.col-center > *, #buddy-play > .own > *, #dialogue-drawer').forEach((el) => {
-      if (!el.matches(usual)) el.setAttribute('data-askii-room', '');
+      // Buddy makes the conversation a window like the others, with their frame.
+      if (!el.matches(usual)) el.toggleAttribute('data-askii-room', !el.matches('.modal-box'));
     });
     mark();
     const observer = new MutationObserver(mark);
@@ -302,7 +312,11 @@
     id: 'catacomb',
     name: 'Catacomb',
     letters: [[CARVED_FONT, '100 900']],
-    fonts: `@font-face { font-family: AskiiCarved; src: url("${CARVED_FONT}") format("woff2"); font-weight: 100 900; }`,
+    // A getter, as Tarnished's font is further down. It's for conversations: carved capitals are hard to read.
+    get fonts() {
+      return `@font-face { font-family: AskiiCarved; src: url("${CARVED_FONT}") format("woff2"); font-weight: 100 900; }
+      @font-face { font-family: AskiiAsh; src: url("${ASH_FONT}") format("woff2"); font-weight: 100 900; }`;
+    },
     css: `
       --bg: #09090a; --panel: #131314; --border: #3e3f40; --border-bright: #88898b;
       --text: #d2d1cd; --muted: #a3a4a6; --green: #c9ad6d; --amber: #e59a3c; --cyan: #8f96f0; --red: #e0493a;
@@ -345,7 +359,7 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Stone buttons, pushed in while pressed or active */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, :is([data-askii-room], .dlg-options) button,
       .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button {
         border: 1px solid #050506; border-radius: 0; color: #f0ece0; font-family: var(--carved);
         background: var(--button);
@@ -353,7 +367,7 @@
         text-shadow: 0 1px 1px #000; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 4px 9px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      [data-askii-room] button:hover, .qa-chip:hover,
+      :is([data-askii-room], .dlg-options) button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover { color: #fff0c4; filter: brightness(1.2); }
       .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_),
       #buddy-tabs button.active, .tab-btn:active, .ascii-btn:active, .mini-btn:active, .login-submit-btn:active, .inv-act-btn:active {
@@ -367,6 +381,10 @@
         border: 1px solid #8c6d38; background: radial-gradient(ellipse 75% 85% at 50% 112%, rgba(214, 62, 20, .5), rgba(140, 26, 12, .22) 50%, transparent 78%), linear-gradient(rgba(16, 9, 8, .5), rgba(20, 8, 6, .5)), var(--rock-dark) #1b1412;
         box-shadow: inset 0 0 0 3px #0a0706, inset 0 0 0 4px #4d3b20, inset 0 0 30px #000, 0 2px 10px #000; }
       [data-askii-room] :is(.is-channel, .is-harvest, #_) { color: #ffd97a !important; }
+      #dialogue-drawer#dialogue-drawer :is(.dlg-speech, .dlg-opt-btn) { font-family: AskiiAsh, "EB Garamond", Garamond, Georgia, serif; font-weight: 500; letter-spacing: 0; text-transform: none; }
+      .modal-box .dlg-badge { font-family: var(--carved); }
+      #dialogue-drawer#dialogue-drawer .dlg-speech { color: #f3ead6; font-size: 19px; line-height: 1.4; }
+      #dialogue-drawer#dialogue-drawer .dlg-opt-btn { font-size: 18px; }
       /* end */
       /* Life, in an orb */
       .vitals-bar { --life: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -615,6 +633,7 @@
       /* Smoked glass with a knotwork edge */
       .panel, .modal-box, .login-box { border: 13px solid transparent; border-image: var(--knot) 28 / 26px stretch; border-radius: 0;
         background: var(--glass) border-box; box-shadow: 0 4px 24px rgba(0, 0, 0, .6); }
+      .modal-box :is(.dlg-speech, .dlg-badge) { font-family: var(--narrow); letter-spacing: .02em; }
       .modal-box { background: linear-gradient(rgba(10, 12, 15, .95), rgba(6, 8, 10, .97)) border-box; }
       .modal-backdrop { background-color: rgba(3, 5, 7, .62); }
       .overlay { background-color: transparent; }
@@ -630,7 +649,7 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: black glass with pointed sides, glowing when chosen */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, :is([data-askii-room], .dlg-options) button,
       .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--chevron) 50% 12 fill / 50% 10px stretch; border-radius: 0; background: none;
         color: #dfe2e3; font-family: var(--narrow); letter-spacing: .06em; text-shadow: 0 1px 2px #000; }
@@ -638,7 +657,7 @@
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 13.5px; text-transform: uppercase; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 2px 9px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      [data-askii-room] button:hover, .qa-chip:hover,
+      :is([data-askii-room], .dlg-options) button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         border-image-source: var(--chevron-hot); background: none; color: #fff; }
       .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
@@ -871,6 +890,7 @@
       /* Dark plates, outlined in red */
       .panel, .modal-box, .login-box { border: 13px solid transparent; border-image: var(--glass) 32 fill / 32px stretch; border-radius: 0;
         background: none; box-shadow: none; }
+      .modal-box :is(.dlg-speech, .dlg-badge) { font-family: var(--tech); }
       .modal-box, .login-box { border-image-source: ${panelPlate('rgba(12,7,11,.97)')}; }
       .modal-backdrop { background-color: rgba(8, 2, 6, .72); }
       .overlay { background-color: transparent; }
@@ -884,14 +904,14 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: small cut plates, off-white as cyan is for buffs, cyan edges under the mouse, yellow when chosen */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, :is([data-askii-room], .dlg-options) button,
       .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--plate) 24 fill / 8px stretch; border-radius: 0; background: none;
         color: #f7dcd4; font-family: var(--tech); font-weight: 700; letter-spacing: .04em; text-shadow: none; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 14px; line-height: 1.3; text-transform: uppercase; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 3px 10px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      [data-askii-room] button:hover, .qa-chip:hover,
+      :is([data-askii-room], .dlg-options) button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         border-image-source: var(--plate-hot); background: none; color: #fff; }
       .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
@@ -1145,7 +1165,7 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: stone, blue under the mouse, green when chosen */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, :is([data-askii-room], .dlg-options) button,
       .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         --muted: #d8d8d8; --green: #80ff20; --amber: #ffd83d; --cyan: #7dfcff; --red: #ff9a9a;
         border: 2px solid #000; border-radius: 0; background: var(--stone) #737373; box-shadow: var(--raised);
@@ -1154,7 +1174,7 @@
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 3px 8px; }
       .mini-btn, .inv-act-btn { border-width: 1px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), inset 0 -2px 0 rgba(0, 0, 0, .3); }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      [data-askii-room] button:hover, .qa-chip:hover,
+      :is([data-askii-room], .dlg-options) button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         background: linear-gradient(rgba(98, 118, 220, .5), rgba(98, 118, 220, .5)), var(--stone) #7e88bf; color: #ffffa0; }
       .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
@@ -1455,14 +1475,14 @@
       .sub-title:has(+ .chat-log)::before { background-image: ${SIGNS.scroll}; }
 
       /* Buttons: a shade lighter than the smoke, over a faint line */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button,
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, :is([data-askii-room], .dlg-options) button,
       .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid rgba(150, 142, 110, .13); border-bottom-color: rgba(150, 142, 110, .42); border-radius: 2px; background: rgba(34, 35, 30, .6); box-shadow: var(--slot);
         color: #d0cdc4; font-family: var(--ash); font-weight: 400; letter-spacing: .01em; text-shadow: 0 1px 2px #000; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 15px; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 2px 10px; }
       .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover,
-      [data-askii-room] button:hover, .qa-chip:hover,
+      :is([data-askii-room], .dlg-options) button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover {
         background: var(--band-dim), rgba(34, 35, 30, .6); color: #e6e2d6; }
       .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active {
@@ -1809,13 +1829,13 @@
       .rule-fill, .rule-fill::before { color: transparent; }
 
       /* Buttons: small wooden plates, a red line around the chosen one */
-      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, [data-askii-room] button, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
+      .tab-btn, .ascii-btn, .mini-btn, .tag-pill, .login-submit-btn, .inv-act-btn, :is([data-askii-room], .dlg-options) button, .qa-chip, .we-btn, #buddy-tabs button, .buddy-confirm button, #buddy-quick button {
         border: 1px solid transparent; border-image: var(--plate) 4 fill / 4px stretch; border-radius: 0; background: none;
         color: #4a2210; font-family: var(--farm); font-weight: 400; letter-spacing: 0; text-shadow: none; }
       .mini-btn, .inv-act-btn { border-image-width: 3px; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn, #buddy-quick button { font-size: 14.5px; }
       .tab-btn, .ascii-btn, .tag-pill, .login-submit-btn { padding: 4px 9px; }
-      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover, [data-askii-room] button:hover, .qa-chip:hover,
+      .tab-btn:hover, .ascii-btn:hover, .mini-btn:hover, .tag-pill:hover, .login-submit-btn:hover, .inv-act-btn:hover, :is([data-askii-room], .dlg-options) button:hover, .qa-chip:hover,
       .we-btn:hover, #buddy-tabs button:hover, .buddy-confirm button:hover, #buddy-quick button:not(:disabled):hover { border-image-source: var(--plate-hot); background: none; color: #4a2210; }
       .tab-btn.active, .tag-pill.active, [data-askii-room] :is(button.active, #_ #_), #buddy-tabs button.active { border-image-source: var(--plate-on); background: none; color: #4a2210; text-decoration: none; }
       /* The X that closes a window */
@@ -2035,17 +2055,21 @@
       [data-askii-room] :is(.mirror-focus-banner, .mirror-art, .dlg-portrait) { font-family: "JetBrains Mono", "Courier New", monospace; }
       [data-askii-room] .mirror-card :is(.mirror-name, .mirror-art, .mirror-state) { color: inherit; text-shadow: none; }
       [data-askii-room] .mirror-card.aligned .mirror-state { color: var(--green); }
-      [data-askii-room] .dlg-opt-btn { justify-content: flex-start; text-align: left; }
-      [data-askii-room] .dlg-opt-btn .dlg-opt-num { color: inherit; opacity: .7; }
-      [data-askii-room] .dlg-opt-btn.tag-action { color: var(--amber); }
-      [data-askii-room] .dlg-opt-btn.tag-service { color: var(--cyan); }
+      .dlg-opt-btn { justify-content: flex-start; text-align: left; }
+      .dlg-opt-btn .dlg-opt-num { color: inherit; opacity: .7; }
+      .dlg-options .dlg-opt-btn.tag-action { color: var(--amber); }
+      .dlg-options .dlg-opt-btn.tag-service { color: var(--cyan); }
+      .modal-box :is(.dlg-speech, .dlg-portrait) { color: var(--text); }
+      .modal-box .dlg-portrait { border-color: color-mix(in srgb, currentColor 30%, transparent); background: none; font-family: "JetBrains Mono", "Courier New", monospace; }
+      .modal-box .dlg-badge { border-color: color-mix(in srgb, currentColor 50%, transparent); background: none; color: var(--amber); }
+      .modal-box .dlg-title .muted { color: var(--muted); }
       .buddy-phone > [data-askii-room] { background-color: var(--room-solid, transparent); }
-      [data-askii-room] button { padding: 4px 10px; font-size: 13px; line-height: 1.25; }
+      :is([data-askii-room], .dlg-options) button { padding: 4px 10px; font-size: 13px; line-height: 1.25; }
       [data-askii-room] :is(.well-chips, .garden-tabs, .garden-plot-actions, .garden-prio-pills, .garden-upg-btns) { gap: 6px; }
       [data-askii-room] .well-clean-rows { gap: 6px; }
       [data-askii-room] .well-line button { margin: 1px 2px; }
       .buddy-phone [data-askii-room] { margin: 0; padding: 10px 11px; }
-      .buddy-phone [data-askii-room] button { padding: 7px 11px; }
+      .buddy-phone :is([data-askii-room], .dlg-options) button { padding: 7px 11px; }
       .buddy-phone [data-askii-room] .well-line { flex-wrap: wrap; gap: 0 8px; }
       .buddy-phone [data-askii-room] .well-k { flex: 0 0 100%; }
       .buddy-phone [data-askii-room] .garden-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }`;

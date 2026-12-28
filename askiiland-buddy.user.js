@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      3.4.0
+// @version      3.5.0
 // @description  XP/hour and time to next level, right-click menus, and a layout for phones
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -39,6 +39,13 @@ function stackCap(name) {
   return rule ? rule.cap : DEFAULT_STACK_CAP;
 }
 
+// Up to one stack, out of how many there are.
+function upToStack(name, have) {
+  // You may have a bigger stack than our number, if that's out of date.
+  const biggest = Math.max(0, ...currentState.player.inventory.map((item) => (item.name === name ? item.qty : 0)));
+  return Math.min(have, Math.max(stackCap(name) ?? Infinity, biggest));
+}
+
 // How many more of an item fit in the bag as it is now: free slots, plus room on
 // the stacks you have.
 function roomFor(name) {
@@ -53,6 +60,17 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '3.5.0',
+    date: '2026-12-27',
+    title: 'Quick Deposit',
+    changes: [
+      'Wherever there is a bank, your bag gets two big tabs: Bag and Bank. In the bag, every item has buttons to deposit 1, X (any amount), S (up to a stack), and A (all) when your stacks are collapsed.',
+      'The Bank tab lists what you have stored, with a search and the same buttons to withdraw as much as fits. Full bank opens the game\'s own window.',
+      'Talking to someone opens in the middle of the screen, with bigger text and more room to grow.',
+      'Everywhere you pick an amount, it\'s now 1, X, Stack or All: the bank, the market and the right-click menus. Stack is up to one full stack, or a stack of what you make when crafting. It replaces 5 and 10.',
+    ],
+  },
   {
     version: '3.4.0',
     date: '2026-12-27',
@@ -1134,20 +1152,27 @@ const buddyToasts = (function toasts() {
     return ['All', () => send(`${verb} ${name} ${maxCraft(name).max || 1}`)];
   }
 
-  // Drop > 1, 5, 10, X..., All
-  const amounts = (label, verb, name, allRow) => [label, [
-    ...[1, 5, 10].map((n) => run(String(n), `${verb} ${name} ${n}`)),
+  // A stack of what's made, if there's enough for that.
+  function craftStack(name) {
+    const outputQty = buddyRecipes?.find((r) => r.name.toLowerCase() === name.toLowerCase())?.outputQty || 1;
+    return Math.max(1, Math.floor(upToStack(name, (maxCraft(name)?.max ?? Infinity) * outputQty) / outputQty));
+  }
+
+  // Drop > 1, X..., Stack, All. stack: works out how many that is.
+  const amounts = (label, verb, name, allRow, stack = () => upToStack(name, countOf(name))) => [label, [
+    run('1', `${verb} ${name} 1`),
     // The command box is on another tab in the phone layout, so that asks for the number.
     smallScreen.matches ? ['X...', () => askHowMany(`${label}: how many ${name}?`, label, countOf(name) || maxCraft(name)?.max || 1,
       (n) => send(`${verb} ${name} ${n}`))] : pretype('X...', `${verb} ${name} `),
+    ['Stack', allRow[1] && (() => send(`${verb} ${name} ${stack()}`))], // off when All is
     allRow,
   ]];
   const amountMenu = (label, verb, name) => amounts(label, verb, name,
     ['All', () => confirmAll(label, verb, name)]);
-  // Give > Warden Orin > 1, 5, 10, X..., All, sent as "give orin oak log 5"
+  // Give > Warden Orin > 1, X..., Stack, All, sent as "give orin oak log 5"
   const giveMenu = (name) => ['Give', (currentState.room?.npcs ?? []).map((npc) => amounts(npc.name, `give ${npc.id}`, name,
     ['All', () => confirmAll('Give', 'give', name, npc)]))];
-  const craftMenu = (label, verb, name) => amounts(label, verb, name, craftAllRow(verb, name));
+  const craftMenu = (label, verb, name) => amounts(label, verb, name, craftAllRow(verb, name), () => craftStack(name));
 
   // "iron ore" -> "iron bar". Ores whose bar has another name go in BAR_FOR.
   const BAR_FOR = { copper: 'bronze', tin: 'bronze' };
@@ -1160,7 +1185,7 @@ const buddyToasts = (function toasts() {
   // differ ("raw abyssal eel" makes "cooked eel"). Dishes with more in them are under Craft.
   const cookedFrom = (name) => buddyRecipes?.find((r) => r.station === 'fire' && r.inputs.length === 1 && r.inputs[0].name === name)?.name;
 
-  // Smith > Sword (3 bars ea.) > 1, 5, 10, X..., All
+  // Smith > Sword (3 bars ea.) > 1, X..., Stack, All
   // [label, item in the command, bars each], the same for every metal that can make it.
   const SMITHABLE = [
     ['Sword', 'sword', 3],
@@ -1180,7 +1205,7 @@ const buddyToasts = (function toasts() {
       `${label} (${bars} bar${bars === 1 ? '' : 's'} ea.)`, 'smith', `${metal} ${item}`))] : null;
   }
 
-  // Fletch > Rod (2 logs ea.) > 1, 5, 10, X..., All
+  // Fletch > Rod (2 logs ea.) > 1, X..., Stack, All
   // By the recipes, as an oak log makes a "wooden rod", and some take more than logs.
   function fletchMenu(name) {
     if (!/ log$/i.test(name)) return null;
@@ -1332,12 +1357,11 @@ const buddyToasts = (function toasts() {
     // Only the game has a menu here. ALL becomes what fits in your bag, and X... is new.
     '.bank-row-v2[data-bank-item]': (row) => {
       const name = row.dataset.bankItem;
-      const withdraw = (ask) => document.dispatchEvent(new CustomEvent('buddy:withdraw', { detail: { name, ask } }));
-      return { title: name, actions: [], merge: (items) => items.flatMap((item) => (
-        /withdraw all\b/i.test(item.label) ? [
-          { ...item, label: item.label.replace(/all\b/i, 'X...'), onClick: () => withdraw(true) },
-          { ...item, onClick: () => withdraw(false) },
-        ] : [item])) };
+      const withdraw = (amount) => document.dispatchEvent(new CustomEvent('buddy:withdraw', { detail: { name, amount } }));
+      return { title: name, actions: [], merge: (items) => items.filter((item) => item === 'sep' || !/withdraw (5|10)\b/i.test(item.label)).flatMap((item) => (
+        /withdraw all\b/i.test(item.label) ? [['X...', 'ask'], ['Stack', 'stack'], ['ALL', 'all']].map(([label, amount]) => (
+          { ...item, label: item.label.replace(/all\b/i, label), onClick: () => withdraw(amount) }))
+          : [item])) };
     },
     // "Nodes: iron[Lv1], coal[Lv5:2]" or "Foes: ..."
     '#room-meta > div': (div) => {
@@ -2878,7 +2902,7 @@ function confirmGrab(grab) {
   }).observe(modal, { attributeFilter: ['class'] });
 })();
 
-// ===== Bank buttons: 10, 1, X, ALL, and withdrawing ALL takes what fits =====
+// ===== Bank buttons: 1, X, STACK, ALL, and withdrawing takes what fits =====
 
 (function bankButtons() {
   'use strict';
@@ -2925,8 +2949,14 @@ function confirmGrab(grab) {
     });
   }
 
+  function moveStack(verb, name) {
+    const amount = Math.min(most(verb, name), upToStack(name, Infinity));
+    if (amount) send(`${verb} ${name} ${amount}`);
+    else if (verb === 'withdraw' && stored(name)) noRoom(name);
+  }
+
   // The game draws 1, 10, ALL, and leaves out 10 and ALL when there are too few.
-  // With 10 first and the others always there, every column lines up.
+  // Here there are always the same four, so every column lines up.
   function arrange(group) {
     const buttons = [...group.querySelectorAll('button')];
     const one = buttons.find((b) => /^[-+]1$/.test(b.textContent));
@@ -2946,9 +2976,8 @@ function confirmGrab(grab) {
       });
       return b;
     };
-    const ten = buttons.find((b) => /^[-+]10$/.test(b.textContent));
     const all = buttons.find((b) => b.textContent === 'ALL') ?? make('ALL', () => send(`${verb} ${name} all`));
-    group.replaceChildren(...(ten ? [ten] : []), one, make('X', () => askAmount(verb, name)), all);
+    group.replaceChildren(one, make('X', () => askAmount(verb, name)), make('STACK', () => moveStack(verb, name)), all);
   }
 
   const arrangeAll = () => body.querySelectorAll('.bank-btn-group').forEach(arrange);
@@ -2962,8 +2991,13 @@ function confirmGrab(grab) {
     else noRoom(name);
   }
 
-  // From the right-click menu.
-  document.addEventListener('buddy:withdraw', ({ detail: { name, ask } }) => (ask ? askAmount('withdraw', name) : withdrawAll(name)));
+  document.addEventListener('buddy:deposit', ({ detail: name }) => askAmount('deposit', name));
+  // From the right-click menu and the Bank tab.
+  document.addEventListener('buddy:withdraw', ({ detail: { name, amount } }) => {
+    if (amount === 'ask') askAmount('withdraw', name);
+    else if (amount === 'stack') moveStack('withdraw', name);
+    else withdrawAll(name);
+  });
 
   // Withdrawing ALL: with the button, or by clicking the row while the game's Row-Click is on ALL.
   function withdrawsAll(target, row) {
@@ -2984,7 +3018,7 @@ function confirmGrab(grab) {
   }, true);
 })();
 
-// ===== Market buttons: BUY 5, BUY 1, X, ALL =====
+// ===== Market buttons: BUY 1, X, STACK, ALL =====
 
 (function marketButtons() {
   'use strict';
@@ -2999,7 +3033,6 @@ function confirmGrab(grab) {
       .buddy-market :is(th, td) { padding-left: 3px; padding-right: 3px; }
       .buddy-market .buys { display: inline-grid; grid-template-columns: 41px 41px; gap: 3px; }
       .buddy-market .buys .mini-btn { margin: 0; padding: 3px 0; }
-      .buddy-market .buys > :nth-last-child(3) { grid-column: 2; } /* BUY 1, also without BUY 5 */
     }`;
   document.head.append(style);
 
@@ -3031,13 +3064,13 @@ function confirmGrab(grab) {
     else buddyToasts?.show(why, 'log-line');
   }
 
-  // The game draws BUY 1, then BUY 5 from 5 up. Here it takes more than 5, as ALL does the same at 5.
+  // The game draws BUY 1, and BUY 5 from 5 up.
   function arrange(row) {
     const cell = row.querySelector('.action-cell');
     const buttons = [...cell.querySelectorAll('button')];
     const one = buttons.find((b) => b.textContent === 'BUY 1');
     if (!one) return; // your own
-    const [name, seller, qty, price] = [...row.cells].map((c) => c.textContent.trim());
+    const [name, seller, , price] = [...row.cells].map((c) => c.textContent.trim());
     const wanted = { name, seller, price: parseFloat(price) };
     const make = (text, title, onClick) => {
       const b = document.createElement('button');
@@ -3048,11 +3081,11 @@ function confirmGrab(grab) {
       b.addEventListener('click', onClick);
       return b;
     };
-    const five = Number(qty.slice(1)) > 5 ? buttons.find((b) => b.textContent === 'BUY 5') : null;
     const buys = document.createElement('span');
     buys.className = 'buys';
-    buys.append(...(five ? [five] : []), one,
+    buys.append(one,
       make('X', `Buy any amount of ${name}`, () => askAmount(wanted)),
+      make('STACK', `Buy up to one stack of ${name}`, () => buy(wanted, upToStack(name, Infinity))),
       make('ALL', `Buy as many ${name} as you can carry and pay for`, () => buy(wanted, Infinity)));
     cell.replaceChildren(buys);
   }
@@ -3095,6 +3128,7 @@ function confirmGrab(grab) {
   }
 
   function render() {
+    list.classList.toggle('buddy-collapsed', collapsed);
     const items = new Map(); // name -> its rows, in the game's order
     for (const row of list.querySelectorAll('.inv-row')) {
       row.querySelector('.buddy-stacks')?.remove();
@@ -3317,7 +3351,7 @@ function confirmGrab(grab) {
   // Runs before the game's own click, which would inspect.
   list.addEventListener('click', (e) => {
     const row = e.target.closest('.inv-row');
-    if (!row) return;
+    if (!row || e.target.closest('.buddy-deposit')) return;
     e.stopPropagation();
     const name = rowName(row);
     if (smallScreen.matches) { // everything you can do with it
@@ -3349,6 +3383,250 @@ function confirmGrab(grab) {
   new MutationObserver(showLine).observe(list, { attributeFilter: ['class'] });
   showLine();
   redrawn();
+})();
+
+// ===== Talking to someone: a window in the middle of the screen =====
+
+// The game has it under the terminal, where there's little room for it.
+(function talkWindow() {
+  'use strict';
+
+  const app = document.getElementById('app');
+  const talk = document.getElementById('dialogue-drawer');
+  if (!app || !talk) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #app > #dialogue-drawer { position: fixed; inset: 0; z-index: 40; box-sizing: border-box; width: min(700px, calc(100vw - 12px));
+      height: fit-content; max-height: 86dvh; margin: auto; padding: 0 0 14px; gap: 12px; overflow-x: hidden; overscroll-behavior: contain; font-size: 16px; }
+    /* The frame is that of the game's other windows, or the theme's. */
+    .dialogue-drawer.modal-box { border: 1px solid var(--border-bright); background: var(--panel); }
+    #app:not(.buddy-phone) > #dialogue-drawer { filter: drop-shadow(0 8px 24px rgba(0, 0, 0, .65)); }
+    #app > #dialogue-drawer > :not(.dlg-header) { margin-left: 16px; margin-right: 16px; }
+    #app > #dialogue-drawer .dlg-header { flex-wrap: nowrap; align-items: flex-start; }
+    #app > #dialogue-drawer .dlg-header > :last-child { flex: none; }
+    #app > #dialogue-drawer .dlg-title { font-size: 18px; }
+    #app > #dialogue-drawer .dlg-badge { display: inline-block; font-size: 13px; }
+    #app > #dialogue-drawer .dlg-speech { min-width: 0; gap: 8px; font-size: 16.5px; line-height: 1.5; }
+    #app > #dialogue-drawer .dlg-options { gap: 6px; }
+    #app > #dialogue-drawer .dlg-opt-btn { padding: 8px 12px; font-size: 15.5px; line-height: 1.3; }`;
+  document.head.append(style);
+  talk.classList.add('modal-box');
+  app.append(talk); // the panels it was in would cut it off
+  // The same for the title, which the game draws again every time.
+  const dress = () => {
+    talk.querySelector('.dlg-header')?.classList.add('panel-header');
+    talk.querySelector('.dlg-title')?.classList.add('box-title');
+  };
+  new MutationObserver(dress).observe(talk, { childList: true });
+  dress();
+})();
+
+// ===== Bag and Bank tabs, wherever there's a bank =====
+
+(function bagAndBank() {
+  'use strict';
+
+  const list = document.getElementById('inv-list');
+  const block = list?.closest('.inv-block');
+  const ticks = document.getElementById('activity-box'); // redrawn with every update
+  if (!block || !ticks) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #buddy-bag-tabs { display: none; flex: none; gap: 6px; margin-bottom: 10px; }
+    .buddy-at-bank > #buddy-bag-tabs { display: flex; }
+    /* The arrows sit near the edge where the two tabs meet, the labels in the middle of the rest. */
+    #buddy-bag-tabs svg { flex: none; width: 20px; height: 16px; margin: 0 5px; fill: currentColor; }
+    #buddy-bag-tabs button:last-child svg { transform: scaleX(-1); }
+    #buddy-bag-tabs span { flex: 1; white-space: nowrap; }
+    #buddy-bag-tabs button { display: flex; align-items: center; flex: 1; text-align: center; padding: 6px 8px; border: 1px solid var(--border); font-size: 13px; }
+    #buddy-bag-tabs button.active { border-color: var(--green); }
+    #buddy-bank-page { display: none; flex: 1; flex-direction: column; min-height: 0; }
+    .buddy-banking > #buddy-bank-page { display: flex; }
+    .buddy-banking > :not(#buddy-bag-tabs, #buddy-bank-page) { display: none !important; }
+    #buddy-bank-top { display: flex; flex: none; align-items: center; gap: 8px; margin-bottom: 8px; }
+    #buddy-bank-top .modal-search-row { flex: 1; min-width: 0; margin: 0; }
+    #buddy-bank-top input { flex: 1; width: 0; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+    #buddy-bank-list { min-height: 0; gap: 0; }
+    #buddy-bank-list > * { flex: none; }
+    #buddy-bank-list .bank-row-v2 { grid-template-columns: 16px minmax(0, 1fr) auto auto; gap: 6px; padding: 4px 6px; cursor: default; }
+    #buddy-bank-list .bank-item-name { white-space: normal; }
+    .inv-block:not(.buddy-at-bank) .buddy-deposit { display: none; }
+    .buddy-at-bank #inv-list { gap: 0; }
+    .buddy-at-bank #inv-list .inv-row { align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(128, 128, 128, .15); }
+    .buddy-at-bank #inv-list :is(.inv-dots, .buddy-stacks) { display: none; } /* room for the buttons, on the same line */
+    .buddy-at-bank #inv-list .inv-row > span:first-child { flex: 1; min-width: 0; }
+    /* A label over the buttons. Not an element, as the game empties the list. */
+    .buddy-at-bank #inv-list:has(> .inv-row)::before, #buddy-bank-list:has(> .bank-row-v2)::before { content: 'DEPOSIT'; order: -1; flex: none;
+      align-self: flex-end; color: var(--muted); font-size: 11px; letter-spacing: .06em; }
+    #buddy-bank-list:has(> .bank-row-v2)::before { content: 'WITHDRAW'; padding-right: 6px; }
+    .buddy-deposit, #buddy-bank-list .bank-btn-group { display: flex; flex: none; grid-column: auto; gap: 3px; margin-left: 2px; }
+    #inv-list:not(.buddy-collapsed) .buddy-deposit > :last-child { display: none; } /* every row is its own stack: no ALL */
+    .buddy-deposit .mini-btn, #buddy-bank-list .mini-btn { box-sizing: border-box; width: 21px; margin: 0; padding: 0; font-size: 11px; line-height: 17px; text-align: center; }
+    .buddy-phone #buddy-bank-top .buddy-pill { padding: 5px 8px; }
+    .buddy-phone #buddy-bag-tabs svg { width: 24px; height: 19px; }
+    .buddy-phone #buddy-bag-tabs button { padding: 10px 8px; font-size: 15px; }
+    .buddy-phone :is(.buddy-deposit, #buddy-bank-list) .mini-btn { width: 28px; font-size: 13px; line-height: 26px; }`;
+  document.head.append(style);
+
+  const send = (cmd) => document.dispatchEvent(new CustomEvent('buddy:send', { detail: cmd }));
+
+  function make(tag, className, text = '') {
+    const el = document.createElement(tag);
+    if (tag === 'button') el.type = 'button';
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+
+  // ---- The two tabs ----
+
+  const tabs = make('div', '');
+  tabs.id = 'buddy-bag-tabs';
+  const bagTab = make('button', 'tab-btn');
+  const bankTab = make('button', 'tab-btn');
+  // The way things go: deposit, withdraw. Drawn, as the arrows in most fonts are tiny.
+  const arrow = '<svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 5.5h9V1l9 7-9 7v-4.5H1z"/></svg>';
+  bagTab.innerHTML = `<span>BAG</span>${arrow}`;
+  bankTab.innerHTML = `${arrow}<span>\u{1F3E6} BANK</span>`;
+  tabs.append(bagTab, bankTab);
+
+  const page = make('div', '');
+  page.id = 'buddy-bank-page';
+  const searchRow = make('div', 'modal-search-row');
+  const search = make('input', '');
+  search.type = 'text';
+  search.placeholder = 'search bank...';
+  search.setAttribute('aria-label', 'Search your bank');
+  search.addEventListener('keydown', (e) => e.stopPropagation()); // the game has shortcuts
+  const full = make('button', 'buddy-pill', 'full bank');
+  full.title = 'Open the bank window';
+  full.addEventListener('click', () => document.getElementById('open-bank-btn')?.click());
+  searchRow.append(search);
+  const top = make('div', '');
+  top.id = 'buddy-bank-top';
+  top.append(searchRow, full);
+  const items = make('div', 'inv-list'); // for the looks of the bag
+  items.id = 'buddy-bank-list';
+  page.append(top, items);
+  block.prepend(tabs);
+  block.append(page);
+
+  let banking = false;
+  function show(bank) {
+    banking = bank;
+    block.classList.toggle('buddy-banking', bank);
+    bagTab.classList.toggle('active', !bank);
+    bankTab.classList.toggle('active', bank);
+    if (bank) drawBank();
+  }
+  bagTab.addEventListener('click', () => show(false));
+  bankTab.addEventListener('click', () => { search.value = ''; show(true); });
+  search.addEventListener('input', () => drawBank());
+
+  // ---- What's in the bank ----
+
+  // The game's own groups, and the class it gives their rows.
+  const GROUPS = [
+    ['glyph', 'Glyphs & Scrolls', (tags) => /\b(glyph|scroll)\b/.test(tags)],
+    ['gear', 'Gear & Tools', (tags) => /\b(weapon|armor|tool|cloak|charm)\b/.test(tags)],
+    ['ore', 'Ores & Bars', (tags, id) => /\b(ore|bar)\b/.test(tags) || /_(ore|bar)$/.test(id)],
+    ['wood_fish', 'Logs, Fish & Food', (tags) => /\b(log|fish|food)\b/.test(tags)],
+    ['alch', 'Alchemy & Farming', (tags, id) => /\b(seed|herb|elixir)\b/.test(tags) || /vial|ash/.test(id)],
+    ['loot', 'Loot & Materials', () => true],
+  ];
+  const groupOf = ({ tags = [], itemId = '' }) => GROUPS.find(([, , test]) => test(tags.join(' '), itemId));
+
+  function bankRow(item, pinned) {
+    const { name, itemId, qty } = item;
+    const row = make('div', `bank-row-v2 cat-${groupOf(item)[0]}${pinned ? ' is-pinned' : ''}`);
+    Object.assign(row.dataset, { bankItem: name, bankItemId: itemId, bankQty: qty, bankPinned: pinned ? '1' : '' }); // for the right-click menu
+    const pin = make('button', `bank-pin-btn${pinned ? ' pinned' : ''}`, pinned ? '\u2605' : '\u2606');
+    pin.title = pinned ? 'Remove favorite' : 'Favorite (goes on top)';
+    pin.addEventListener('click', () => window.sendBankAction?.({ action: 'toggle_pin', itemId }));
+    const label = make('span', 'bank-item-name', name);
+    paintItem(label, name);
+    const buttons = make('div', 'bank-btn-group');
+    const add = (text, what, onClick) => {
+      const btn = make('button', 'mini-btn', text);
+      btn.title = `Withdraw ${what} ${name}`;
+      btn.setAttribute('aria-label', btn.title);
+      btn.addEventListener('click', onClick);
+      buttons.append(btn);
+    };
+    const withdraw = (amount) => document.dispatchEvent(new CustomEvent('buddy:withdraw', { detail: { name, amount } })); // what fits
+    add('1', '1', () => send(`withdraw ${name} 1`));
+    add('X', 'any amount of', () => withdraw('ask'));
+    add('S', 'up to one stack of', () => withdraw('stack'));
+    add('A', 'all', () => withdraw('all'));
+    row.append(pin, label, make('span', 'bank-qty-pill', `x${qty.toLocaleString()}`), buttons);
+    return row;
+  }
+
+  let drawn = '';
+  function drawBank() {
+    const { bank = [], bankConfig } = currentState.player;
+    const pinned = new Set(bankConfig?.pinned ?? []);
+    const wanted = search.value.trim().toLowerCase();
+    const now = JSON.stringify([bank, [...pinned], wanted]);
+    if (now === drawn) return; // so no click gets lost
+    drawn = now;
+    const found = bank.filter(({ name, tags = [] }) => name.toLowerCase().includes(wanted) || tags.some((tag) => tag.includes(wanted)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const sections = [
+      ['\u2605 Favorites', found.filter((item) => pinned.has(item.itemId))],
+      ...GROUPS.map((group) => [group[1], found.filter((item) => !pinned.has(item.itemId) && groupOf(item) === group)]),
+    ].filter(([, rows]) => rows.length);
+    const scroll = items.scrollTop;
+    items.replaceChildren(...sections.flatMap(([title, rows]) => [
+      make('div', 'craft-cat-hdr', title), ...rows.map((item) => bankRow(item, pinned.has(item.itemId)))]));
+    if (!found.length) items.append(make('div', 'muted bank-empty', bank.length ? 'Nothing found.' : 'Your bank is empty.'));
+    items.scrollTop = scroll;
+  }
+
+  // ---- Deposit buttons in the bag ----
+
+  function addDeposits() {
+    for (const row of list.querySelectorAll('.inv-row')) {
+      if (row.querySelector('.buddy-deposit')) continue;
+      const { name, qty } = readInvRow(row);
+      const buttons = make('div', 'buddy-deposit');
+      const add = (text, what, onClick) => {
+        const btn = make('button', 'mini-btn', text);
+        btn.title = `Deposit ${what}`;
+        btn.setAttribute('aria-label', btn.title);
+        btn.addEventListener('click', onClick);
+        buttons.append(btn);
+      };
+      // Collapsed, a row stands for all you have: then it's up to one full stack of that.
+      const stack = () => {
+        if (!list.classList.contains('buddy-collapsed')) return qty;
+        return upToStack(name, currentState.player.inventory.reduce((sum, item) => sum + (item.name === name ? item.qty : 0), 0));
+      };
+      add('1', `1 ${name}`, () => send(`deposit ${name} 1`));
+      add('X', `any amount of ${name}`, () => document.dispatchEvent(new CustomEvent('buddy:deposit', { detail: name })));
+      add('S', `up to one stack of ${name}`, () => send(`deposit ${name} ${stack()}`));
+      add('A', `all your ${name}`, () => send(`deposit ${name} all`));
+      buttons.addEventListener('click', (e) => e.stopPropagation()); // the row does something else
+      row.append(buttons);
+    }
+  }
+  new MutationObserver(addDeposits).observe(list, { childList: true });
+  addDeposits();
+
+  // ---- Coming to a bank, and leaving it ----
+
+  function update() {
+    const player = typeof currentState === 'undefined' ? null : currentState?.player;
+    const atBank = Boolean(player?.hasBankAccess);
+    block.classList.toggle('buddy-at-bank', atBank);
+    if (banking && !atBank) show(false);
+    else if (banking) drawBank();
+  }
+  new MutationObserver(update).observe(ticks, { childList: true });
+  show(false);
+  update();
 })();
 
 // ===== Time left until you can dig for relics again =====
@@ -3819,6 +4097,7 @@ const buddyQuick = (function quickActions() {
       .buddy-phone .inv-block > .sub-title { flex-wrap: wrap; gap: 6px 8px; }
       .buddy-phone .inv-block .tab-group { flex-wrap: wrap; }
       .buddy-phone .inv-block .rule-fill { min-width: 0; }
+      .buddy-phone .inv-block #buddy-gold { margin-left: auto; } /* on the right, also on a line of its own */
       .buddy-phone #buddy-collapse { align-self: center; margin: 0; }
       .buddy-phone #buddy-item-line { display: none; }
       .buddy-phone #inv-list .inv-row { min-height: 34px; align-items: center; }
@@ -3838,13 +4117,10 @@ const buddyQuick = (function quickActions() {
       #buddy-play .station:hover { opacity: 1; }
       #buddy-play > .own { flex: 1 0 100%; min-width: 0; }
       #buddy-play > .own:not(:has(> :not(.hidden))) { display: none; }
-      #app.buddy-phone > #dialogue-drawer { position: fixed; inset: auto 6px 6px; z-index: 60; max-height: 78dvh; margin: 0; box-sizing: border-box;
-        outline: 100vmax solid rgba(0, 0, 0, .5); overflow-x: hidden; overscroll-behavior: contain; } /* the outline dims the rest */
-      .buddy-phone > #dialogue-drawer { padding: 12px; border: 1px solid var(--border-bright); }
-      .buddy-phone > #dialogue-drawer.hidden { display: none; }
+      #app.buddy-phone > #dialogue-drawer { outline: 100vmax solid rgba(0, 0, 0, .5); } /* the outline dims the rest */
       .buddy-phone > #dialogue-drawer .dlg-header .muted[style], .buddy-phone > #dialogue-drawer .dlg-opt-num { display: none; } /* about the keyboard */
-      .buddy-phone > #dialogue-drawer .dlg-speech { min-width: 0; font-size: 14px; }
-      .buddy-phone > #dialogue-drawer .dlg-opt-btn { min-height: 42px; font-size: 13.5px; }
+      .buddy-phone > #dialogue-drawer .dlg-opt-btn { min-height: 44px; }
+      #app.buddy-phone > #dialogue-drawer > :not(.dlg-header) { margin-left: 10px; margin-right: 10px; }
       .buddy-phone > #dialogue-drawer .tab-btn { min-width: 42px; min-height: 36px; }
       .buddy-phone .mirror-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
       .buddy-phone #buddy-quick .mirror-card { padding: 10px 2px; overflow: hidden; font-size: 11px; }
@@ -4566,7 +4842,7 @@ const buddyQuick = (function quickActions() {
     homes.delete(el);
   }
 
-  // Talking to someone: a sheet over the bottom of the screen, on any tab.
+  // Talking to someone: see talkWindow.
   const talk = document.getElementById('dialogue-drawer');
   // The game puts the cursor in the command box after each choice, which would bring up the keyboard.
   talk?.addEventListener('click', () => { if (on) document.activeElement?.blur(); });
@@ -4579,7 +4855,6 @@ const buddyQuick = (function quickActions() {
       move(vitals, (el) => vitalsBox.prepend(el));
       move(document.getElementById('buddy-collapse'), (el) => document.querySelector('.inv-block .tab-group')?.after(el));
       // The event banner, and the boxes some rooms have between the terminal's title and its log.
-      move(talk, (el) => app.append(el));
       const boxes = document.querySelectorAll('#world-event-banner, .col-center > div:not(.panel-header, .terminal-log, [id^="buddy"], [class^="buddy"])');
       for (const box of boxes) move(box, (el) => own.append(el));
       update();
