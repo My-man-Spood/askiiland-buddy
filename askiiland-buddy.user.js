@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Askiiland Buddy
 // @namespace    askiiland-buddy
-// @version      3.5.0
+// @version      3.5.1
 // @description  XP/hour and time to next level, right-click menus, and a layout for phones
 // @match        https://*.trycloudflare.com/*
 // @updateURL    https://raw.githubusercontent.com/My-man-Spood/askiiland-buddy/master/askiiland-buddy.user.js
@@ -60,6 +60,15 @@ function roomFor(name) {
 
 // Newest first. The top version must match @version above.
 const BUDDY_NOTES = [
+  {
+    version: '3.5.1',
+    date: '2026-12-28',
+    title: 'Fine Print',
+    changes: [
+      'Bigger, brighter text in the bag\'s Quest tab.',
+      'With a theme on, the bag\'s Scrolls tab is no longer cut off on computers.',
+    ],
+  },
   {
     version: '3.5.0',
     date: '2026-12-27',
@@ -3399,6 +3408,15 @@ function confirmGrab(grab) {
   style.textContent = `
     #app > #dialogue-drawer { position: fixed; inset: 0; z-index: 40; box-sizing: border-box; width: min(700px, calc(100vw - 12px));
       height: fit-content; max-height: 86dvh; margin: auto; padding: 0 0 14px; gap: 12px; overflow-x: hidden; overscroll-behavior: contain; font-size: 16px; }
+    /* The bag's tabs go on a second line when they don't fit, as with the wider buttons of themes. */
+    #app .inv-block > .sub-title, #app .inv-block > .sub-title > .tab-group { flex-wrap: wrap; row-gap: 5px; }
+    #app .inv-block > .sub-title > .tab-group { min-width: 0; }
+    #app .sub-title :is(#tab-inv, #tab-equip, #tab-keys, #tab-scrolls) { white-space: nowrap; }
+    /* The bag's Quest tab */
+    #app .key-bag-row { padding: 8px 4px; }
+    #app .key-bag-title { font-size: 15px; }
+    #app#app .key-bag-desc { color: var(--text); font-size: 14.5px; line-height: 1.45; margin-top: 3px; }
+    #app .muted:has(+ .key-bag-row) { font-size: 12px !important; } /* the game sets it on the element */
     /* The frame is that of the game's other windows, or the theme's. */
     .dialogue-drawer.modal-box { border: 1px solid var(--border-bright); background: var(--panel); }
     #app:not(.buddy-phone) > #dialogue-drawer { filter: drop-shadow(0 8px 24px rgba(0, 0, 0, .65)); }
